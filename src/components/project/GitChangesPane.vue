@@ -1200,6 +1200,32 @@ onBeforeUnmount(() => {
       :should-close-on-outside-pointer-down="isGitMoreMenuOutsidePointerDownAllowed"
       @close="handleGitMoreMenuClosed"
     />
+    <div v-show="open" class="shrink-0 border-b border-border-subtle bg-surface px-2 py-1.5">
+      <div
+        v-if="isAmendMode"
+        class="ui-banner ui-banner--warning mb-1 flex items-center gap-1.5 px-2 py-1 text-[10px] font-bold"
+      >
+        <Pencil :size="12" />
+        <span class="min-w-0 flex-1 truncate">修订上次提交</span>
+        <button
+          type="button"
+          class="git-row-action"
+          title="取消修订上次提交"
+          aria-label="取消修订上次提交"
+          @click="cancelAmendMode"
+        >
+          <X :size="12" />
+        </button>
+      </div>
+      <textarea
+        ref="commitMessageTextareaRef"
+        :value="composerCommitMessage"
+        rows="1"
+        class="ui-field git-commit-message-input themed-scrollbar w-full min-w-0 shrink-0 resize-none overflow-hidden"
+        placeholder="输入 commit message..."
+        @input="handleCommitMessageInput"
+      ></textarea>
+    </div>
     <div
       v-show="open"
       ref="filesScrollRef"
@@ -1212,33 +1238,6 @@ onBeforeUnmount(() => {
       "
       @wheel="handlePanelWheel"
     >
-      <div class="shrink-0 border-b border-border-subtle bg-surface px-2 py-1.5">
-        <div
-          v-if="isAmendMode"
-          class="ui-banner ui-banner--warning mb-1 flex items-center gap-1.5 px-2 py-1 text-[10px] font-bold"
-        >
-          <Pencil :size="12" />
-          <span class="min-w-0 flex-1 truncate">修订上次提交</span>
-          <button
-            type="button"
-            class="git-row-action"
-            title="取消修订上次提交"
-            aria-label="取消修订上次提交"
-            @click="cancelAmendMode"
-          >
-            <X :size="12" />
-          </button>
-        </div>
-        <textarea
-          ref="commitMessageTextareaRef"
-          :value="composerCommitMessage"
-          rows="1"
-          class="ui-field git-commit-message-input themed-scrollbar w-full min-w-0 shrink-0 resize-none overflow-hidden"
-          placeholder="输入 commit message..."
-          @input="handleCommitMessageInput"
-        ></textarea>
-      </div>
-
       <section
         v-for="group in worktreeGroups"
         v-if="files.length > 0"
