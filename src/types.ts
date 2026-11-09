@@ -926,6 +926,8 @@ export interface ProjectGitFileDiffResult {
 export interface ProjectGitBranchSummary {
   name: string;
   current: boolean;
+  /** 分支 tip 指向的 commit hash，用于在提交树中定位分支。 */
+  commitHash?: string;
 }
 
 export interface ProjectGitRemoteSummary {

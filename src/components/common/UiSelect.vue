@@ -369,19 +369,21 @@ const panelStyle = computed(() => ({
             role="option"
             :aria-selected="isSelected(option.value)"
             :data-option-value="option.value"
-            class="mode-menu-item mode-menu-item--leading"
+            class="mode-menu-item mode-menu-item--leading group/option relative text-left"
             :class="[isSelected(option.value) ? 'bg-primary/10 text-primary' : '', option.danger ? 'text-status-error' : '']"
             :disabled="option.disabled"
             :title="option.hint || undefined"
             @click="selectValue(option)"
           >
-            <img v-if="option.iconUrl" :src="option.iconUrl" alt="" class="h-4 w-4 shrink-0 object-contain" />
-            <component :is="option.icon" v-else-if="option.icon" :size="option.iconSize ?? 14" class="shrink-0" :class="option.iconClass" />
-            <span class="min-w-0 truncate">{{ option.label }}</span>
-            <span v-if="option.hint" class="ml-auto shrink-0 truncate pl-2 text-[10px] font-semibold text-on-surface-variant">
-              {{ option.hint }}
-            </span>
-            <Check v-if="isSelected(option.value)" :size="13" class="shrink-0 text-primary" :class="option.hint ? '' : 'ml-auto'" />
+            <slot name="option" :option="option" :selected="isSelected(option.value)">
+              <img v-if="option.iconUrl" :src="option.iconUrl" alt="" class="h-4 w-4 shrink-0 object-contain" />
+              <component :is="option.icon" v-else-if="option.icon" :size="option.iconSize ?? 14" class="shrink-0" :class="option.iconClass" />
+              <span class="min-w-0 truncate">{{ option.label }}</span>
+              <span v-if="option.hint" class="ml-auto shrink-0 truncate pl-2 text-[10px] font-semibold text-on-surface-variant">
+                {{ option.hint }}
+              </span>
+              <Check v-if="isSelected(option.value)" :size="13" class="shrink-0 text-primary" :class="option.hint ? '' : 'ml-auto'" />
+            </slot>
           </button>
         </template>
       </div>

@@ -18,9 +18,11 @@ import {
   ArrowUp,
   Check,
   CircleHelp,
+  Cloud,
   CloudDownload,
   CloudUpload,
   ClipboardCopy,
+  Crosshair,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -35,6 +37,7 @@ import {
   Minus,
   Plus,
   MoreHorizontal,
+  Pencil,
   FolderOpen,
   SquareTerminal,
   ExternalLink,
@@ -43,6 +46,7 @@ import {
   Project,
   type ProjectGitSnapshot,
   type ProjectGitActionResult,
+  type ProjectGitBranchSummary,
   type ProjectGitDiffScope,
   type ProjectGitFileChange,
   type ProjectGitFileDiffOptions,
@@ -238,14 +242,46 @@ const isDiffViewerExpanded = ref(false);
 let diffRequestGeneration = 0;
 const worktreeSelectionKey = (selection: FileReviewSelection) => `${selection.scope}:${selection.path}`;
 const hasUncommittedChanges = computed(() => files.value.length > 0);
-const branchOptions = computed(() => {
+const branchOptions = computed<ProjectGitBranchSummary[]>(() => {
   const branches = snapshot.value?.branches || [];
-  if (branches.length > 0) return branches;
-  return [{ name: snapshot.value?.branch || "main", current: true }];
+  if (branches.length === 0) {
+    return [{ name: snapshot.value?.branch || "main", current: true }];
+  }
+  return [...branches].sort((left, right) => {
+    if (left.current !== right.current) return left.current ? -1 : 1;
+    return left.name.localeCompare(right.name);
+  });
 });
-const gitBranchSelectOptions = computed<UiSelectOption[]>(() =>
-  branchOptions.value.map((branch) => ({ value: branch.name, label: branch.name })),
-);
+const remoteBranchByRef = computed(() => {
+  const byRef = new Map<string, ProjectGitRemoteBranchSummary>();
+  for (const branch of snapshot.value?.remoteBranches || []) {
+    byRef.set(branch.ref, branch);
+  }
+  return byRef;
+});
+const isRemoteBranchOption = (value: string) => remoteBranchByRef.value.has(value);
+const remoteBranchSelectGroups = computed(() => {
+  const groups = new Map<string, ProjectGitRemoteBranchSummary[]>();
+  for (const branch of remoteBranches.value) {
+    const branches = groups.get(branch.remote) || [];
+    branches.push(branch);
+    groups.set(branch.remote, branches);
+  }
+  return Array.from(groups, ([remote, branches]) => ({ remote, branches }));
+});
+const gitBranchSelectOptions = computed<UiSelectOption[]>(() => {
+  const options: UiSelectOption[] = [];
+  for (const branch of branchOptions.value) {
+    options.push({ value: branch.name, label: branch.name });
+  }
+  for (const group of remoteBranchSelectGroups.value) {
+    for (const branch of group.branches) {
+      options.push({ value: branch.ref, label: `${branch.remote}/${branch.branch}` });
+    }
+  }
+  return options;
+});
+const branchOptionMeta = (name: string) => branchOptions.value.find((branch) => branch.name === name);
 const currentGitRefLabel = computed(() => {
   if (snapshot.value?.isDetachedHead) {
     return snapshot.value.headHash ? `HEAD @ ${snapshot.value.headHash}` : "detached HEAD";
@@ -254,6 +290,8 @@ const currentGitRefLabel = computed(() => {
 });
 const selectedCommitHashes = ref<string[]>([]);
 const commitFilterRequest = ref<{ hash: string; requestId: number } | null>(null);
+const locateCommitRequest = ref<{ hash: string; requestId: number } | null>(null);
+let locateCommitRequestSequence = 0;
 let handledGitNavigationRequestAt = 0;
 const topBarStatusText = computed(() => {
   if (activeGitReadFailure.value) return activeGitReadFailure.value.message;
@@ -1758,6 +1796,156 @@ const handleSwitchBranch = async (branchName: string) => {
   await executeSwitchBranch(branchName);
 };
 
+const isBranchRenameDialogOpen = ref(false);
+const branchRenameSource = ref("");
+const branchRenameName = ref("");
+const branchRenameError = ref("");
+const branchRenameInputRef = ref<HTMLInputElement | null>(null);
+
+const openBranchRenameDialog = (branchName: string) => {
+  if (isAnyGitWriteRunning.value || !branchName) return;
+  branchRenameSource.value = branchName;
+  branchRenameName.value = branchName;
+  branchRenameError.value = "";
+  isBranchRenameDialogOpen.value = true;
+  void nextTick(() => branchRenameInputRef.value?.select());
+};
+
+const closeBranchRenameDialog = () => {
+  if (isAnyGitWriteRunning.value) return;
+  isBranchRenameDialogOpen.value = false;
+  branchRenameError.value = "";
+};
+
+const executeRenameGitBranch = async () => {
+  const sourceBranch = branchRenameSource.value;
+  const nextBranchName = branchRenameName.value.trim();
+  if (isAnyGitWriteRunning.value || !sourceBranch || !nextBranchName) return;
+  if (nextBranchName === sourceBranch) {
+    isBranchRenameDialogOpen.value = false;
+    branchRenameError.value = "";
+    return;
+  }
+
+  activeGitAction.value = `rename-branch:${sourceBranch}`;
+  setGitActionResult("loading", `正在将分支 ${sourceBranch} 重命名为 ${nextBranchName}...`);
+  await waitForVisualFeedback();
+  try {
+    const result = await store.renameGitBranch(
+      props.project.id,
+      sourceBranch,
+      nextBranchName,
+      activeRepositoryTarget.value,
+    );
+    if (!result) {
+      setGitActionResult("warning", "当前项目不可用，无法重命名分支。");
+      return;
+    }
+    setGitActionResult(result.ok ? "success" : "error", result.message);
+    if (result.ok) {
+      isBranchRenameDialogOpen.value = false;
+      branchRenameError.value = "";
+    } else {
+      branchRenameError.value = result.message;
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "重命名分支失败。";
+    setGitActionResult("error", message);
+    branchRenameError.value = message;
+  } finally {
+    activeGitAction.value = "";
+  }
+};
+
+const executeDeleteLocalGitBranch = async (branchName: string, force = false) => {
+  if (!branchName || isAnyGitWriteRunning.value) return;
+  activeGitAction.value = `delete-branch:${branchName}`;
+  setGitActionResult("loading", force ? `正在强制删除分支 ${branchName}...` : `正在删除分支 ${branchName}...`);
+  await waitForVisualFeedback();
+  try {
+    const result = await store.deleteGitBranch(props.project.id, branchName, { force }, activeRepositoryTarget.value);
+    if (!result) {
+      setGitActionResult("warning", "当前项目不可用，无法删除分支。");
+      return;
+    }
+    if (!result.ok && !force && result.blockReason === "unmerged-branch") {
+      setGitActionResult("idle", "");
+      requestForceDeleteLocalGitBranch(branchName);
+      return;
+    }
+    setGitActionResult(result.ok ? "success" : "error", result.message);
+  } catch (error) {
+    setGitActionResult("error", error instanceof Error ? error.message : "删除分支失败。");
+  } finally {
+    activeGitAction.value = "";
+  }
+};
+
+const requestDeleteLocalGitBranch = (branchName: string) => {
+  if (isAnyGitWriteRunning.value || !branchName) return;
+  if (branchName === snapshot.value?.branch) return;
+  closeFloatingControls();
+  confirmationDialog.value = {
+    kind: "danger",
+    icon: "trash",
+    title: "删除本地分支",
+    message: `将从仓库删除本地分支 ${branchName}。不会影响远端同名分支。`,
+    detail: `refs/heads/${branchName}`,
+    confirmLabel: "删除分支",
+    cancelLabel: t.value.common.cancel,
+    onConfirm: () => executeDeleteLocalGitBranch(branchName),
+  };
+};
+
+const requestForceDeleteLocalGitBranch = (branchName: string) => {
+  confirmationDialog.value = {
+    kind: "danger",
+    icon: "trash",
+    title: "强制删除未合并分支",
+    message: `分支 ${branchName} 包含尚未合并的提交，强制删除后这些提交将无法通过该分支访问。`,
+    detail: `refs/heads/${branchName}`,
+    confirmLabel: "强制删除",
+    cancelLabel: t.value.common.cancel,
+    onConfirm: () => executeDeleteLocalGitBranch(branchName, true),
+  };
+};
+
+const requestLocateCommitInHistory = (hash: string) => {
+  if (!hash) return;
+  setLeftContext("history");
+  locateCommitRequest.value = { hash, requestId: (locateCommitRequestSequence += 1) };
+};
+
+const requestLocateBranchInHistory = (branchName: string) => {
+  const branch = branchOptionMeta(branchName);
+  const hash =
+    branch?.current && snapshot.value?.headHash ? snapshot.value.headHash : branch?.commitHash || "";
+  requestLocateCommitInHistory(hash);
+};
+
+const requestLocateRemoteBranchInHistory = (ref: string) => {
+  requestLocateCommitInHistory(remoteBranchByRef.value.get(ref)?.commitHash || "");
+};
+
+const requestSelectRemoteBranch = (ref: string) => {
+  if (isAnyGitWriteRunning.value) return;
+  const remoteBranch = remoteBranchByRef.value.get(ref);
+  if (!remoteBranch) return;
+  if (localBranchNames.value.has(remoteBranch.branch)) {
+    void handleSwitchBranch(remoteBranch.branch);
+    return;
+  }
+  requestCheckoutRemoteBranch(remoteBranch);
+};
+
+const handleBranchSelect = (value: string) => {
+  if (isRemoteBranchOption(value)) {
+    requestSelectRemoteBranch(value);
+    return;
+  }
+  void handleSwitchBranch(value);
+};
+
 const fileLabel = (status: string) => {
   if (status === "ADDED") return t.value.git.added;
   if (status === "DELETED") return t.value.git.deleted;
@@ -2141,16 +2329,86 @@ watch(
               :model-value="snapshot?.branch ?? null"
               :options="gitBranchSelectOptions"
               trigger-class="ui-btn ui-btn--secondary ui-btn--sm min-w-0 max-w-full font-mono"
-              :panel-max-height="256"
+              searchable
+              :panel-min-width="160"
+              :panel-max-height="320"
               :panel-max-width="480"
               align="start"
               :aria-label="t.git.branch"
-              @update:model-value="(branchName) => handleSwitchBranch(String(branchName))"
+              @update:model-value="(branchName) => handleBranchSelect(String(branchName))"
             >
               <template #trigger>
                 <GitBranch :size="13" class="shrink-0 text-primary" />
                 <span class="min-w-0 flex-1 truncate" :title="currentGitRefLabel">{{ currentGitRefLabel }}</span>
                 <ChevronDown :size="12" class="shrink-0 text-on-surface-variant" />
+              </template>
+              <template #option="{ option }">
+                <GitBranch
+                  v-if="!isRemoteBranchOption(option.value)"
+                  :size="12"
+                  class="shrink-0"
+                  :class="option.value === snapshot?.branch ? 'text-primary' : 'text-on-surface-variant'"
+                  aria-hidden="true"
+                />
+                <Cloud v-else :size="12" class="shrink-0 text-on-surface-variant" aria-hidden="true" />
+                <span class="min-w-0 flex-1 truncate font-mono" :title="option.value">{{ option.label }}</span>
+                <span
+                  v-if="!isRemoteBranchOption(option.value) && option.value === snapshot?.branch && !snapshot?.isDetachedHead"
+                  class="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1 py-px text-[8px] font-bold text-primary"
+                >
+                  当前
+                </span>
+                <span
+                  v-else-if="isRemoteBranchOption(option.value) && upstream?.ref === option.value"
+                  class="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1 py-px text-[8px] font-bold text-primary"
+                >
+                  upstream
+                </span>
+                <span
+                  class="pointer-events-none absolute inset-y-0 right-1 z-10 flex items-center opacity-0 transition-opacity group-focus-within/option:pointer-events-auto group-focus-within/option:opacity-100 group-hover/option:pointer-events-auto group-hover/option:opacity-100"
+                >
+                  <span
+                    class="flex items-center gap-px rounded-md border border-border-subtle bg-surface-container-lowest p-0.5 shadow-sm"
+                  >
+                    <button
+                      type="button"
+                      class="git-section-action"
+                      :disabled="isAnyGitWriteRunning"
+                      :title="`在提交树中定位 ${option.label}`"
+                      :aria-label="`在提交树中定位 ${option.label}`"
+                      @click.stop="
+                        isRemoteBranchOption(option.value)
+                          ? requestLocateRemoteBranchInHistory(option.value)
+                          : requestLocateBranchInHistory(option.value)
+                      "
+                    >
+                      <Crosshair :size="12" />
+                    </button>
+                    <template v-if="!isRemoteBranchOption(option.value)">
+                      <button
+                        type="button"
+                        class="git-section-action"
+                        :disabled="isAnyGitWriteRunning"
+                        :title="`重命名分支 ${option.value}`"
+                        :aria-label="`重命名分支 ${option.value}`"
+                        @click.stop="openBranchRenameDialog(option.value)"
+                      >
+                        <Pencil :size="12" />
+                      </button>
+                      <button
+                        v-if="option.value !== snapshot?.branch"
+                        type="button"
+                        class="git-section-action git-action-danger"
+                        :disabled="isAnyGitWriteRunning"
+                        :title="`删除分支 ${option.value}`"
+                        :aria-label="`删除分支 ${option.value}`"
+                        @click.stop="requestDeleteLocalGitBranch(option.value)"
+                      >
+                        <Trash2 :size="12" />
+                      </button>
+                    </template>
+                  </span>
+                </span>
               </template>
             </UiSelect>
           </div>
@@ -2931,6 +3189,7 @@ watch(
             :open="leftContext === 'history'"
             :disabled="isAnyGitWriteRunning"
             :filter-commit="commitFilterRequest"
+            :locate-commit="locateCommitRequest"
             :selected-commit-hashes="selectedCommitHashes"
             :amend-mode-active="isChangesAmendMode"
             @update:selected-commit-hashes="(hashes: string[]) => (selectedCommitHashes = hashes)"
@@ -3074,6 +3333,62 @@ watch(
         <button type="submit" class="ui-btn ui-btn--primary" :disabled="isAnyGitWriteRunning">
           <Check :size="13" />
           {{ remoteDialogMode === "add" ? "添加" : "保存" }}
+        </button>
+      </template>
+    </BaseModal>
+
+    <BaseModal
+      as="form"
+      :open="isBranchRenameDialogOpen"
+      :width="448"
+      title="重命名分支"
+      aria-label="重命名分支"
+      body-class="space-y-3 px-4 py-3"
+      @submit="executeRenameGitBranch"
+      @close="closeBranchRenameDialog"
+    >
+      <template #header>
+        <div class="min-w-0">
+          <h3 class="text-sm font-bold text-on-surface">重命名分支</h3>
+          <p class="truncate font-mono text-[10px] font-medium text-on-surface-variant" :title="branchRenameSource">
+            {{ branchRenameSource }}
+          </p>
+        </div>
+      </template>
+      <label class="block text-xs font-bold text-on-surface">
+        <span>新分支名称</span>
+        <input
+          ref="branchRenameInputRef"
+          v-model="branchRenameName"
+          type="text"
+          class="ui-field mt-1 w-full font-mono"
+          :disabled="isAnyGitWriteRunning"
+          placeholder="feature/new-branch"
+          spellcheck="false"
+        />
+      </label>
+      <p
+        v-if="branchRenameError"
+        class="break-words rounded border border-status-error/30 bg-status-error/10 px-2 py-1.5 text-[11px] text-status-error"
+      >
+        {{ branchRenameError }}
+      </p>
+      <template #footer>
+        <button
+          type="button"
+          class="ui-btn ui-btn--ghost"
+          :disabled="isAnyGitWriteRunning"
+          @click="closeBranchRenameDialog"
+        >
+          {{ t.common.cancel }}
+        </button>
+        <button
+          type="submit"
+          class="ui-btn ui-btn--primary"
+          :disabled="isAnyGitWriteRunning || !branchRenameName.trim()"
+        >
+          <Check :size="13" />
+          重命名
         </button>
       </template>
     </BaseModal>

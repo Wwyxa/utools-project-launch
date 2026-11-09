@@ -167,6 +167,7 @@ const props = withDefaults(
     toolbarTarget?: HTMLElement | null;
     disabled?: boolean;
     filterCommit?: { hash: string; requestId: number } | null;
+    locateCommit?: { hash: string; requestId: number } | null;
     selectedCommitHashes: string[];
     amendModeActive?: boolean;
   }>(),
@@ -245,6 +246,9 @@ let graphScrollAnchorRestoreScheduled = false;
 let loadMoreObserver: IntersectionObserver | null = null;
 let loadMoreSentinelWasIntersecting = false;
 let handledFilterCommitRequestId = 0;
+let handledLocateCommitRequestId = 0;
+const locatedCommitHash = ref('');
+let locatedCommitHashTimer: number | undefined;
 let tagInfoRequestGeneration = 0;
 let stopAppEscapeListener = () => {};
 
@@ -2130,6 +2134,82 @@ const applyCommitFilterRequest = () => {
   commitSearchInput.value = `//${request.hash}`;
   showCommitFilters.value = true;
 };
+const isCommitLocated = (hash: string) => locatedCommitHash.value === hash;
+const clearLocatedCommitHighlight = () => {
+  window.clearTimeout(locatedCommitHashTimer);
+  locatedCommitHashTimer = undefined;
+  locatedCommitHash.value = '';
+};
+const findGraphRowByHash = (targetHash: string) => {
+  const target = targetHash.trim().toLowerCase();
+  if (!target) return null;
+  const rows = graphRows.value;
+  return (
+    rows.find((row) => row.commit.hash.toLowerCase() === target) ||
+    rows.find((row) => row.commit.hash.toLowerCase().startsWith(target)) ||
+    null
+  );
+};
+const findRawCommitByHash = (targetHash: string) => {
+  const target = targetHash.trim().toLowerCase();
+  if (!target) return null;
+  const rawCommits = snapshot.value?.commits || [];
+  return (
+    rawCommits.find((commit) => commit.hash.toLowerCase() === target) ||
+    rawCommits.find((commit) => commit.hash.toLowerCase().startsWith(target)) ||
+    null
+  );
+};
+const revealGraphRow = (row: { commit: { hash: string }; top: number }) => {
+  const root = graphScrollRef.value;
+  if (!root) return false;
+  const maxScrollTop = Math.max(0, root.scrollHeight - root.clientHeight);
+  root.scrollTop = Math.max(0, Math.min(row.top - (root.clientHeight - rowHeight) / 2, maxScrollTop));
+  scheduleGraphViewportUpdate();
+  clearLocatedCommitHighlight();
+  locatedCommitHash.value = row.commit.hash;
+  locatedCommitHashTimer = window.setTimeout(() => {
+    locatedCommitHashTimer = undefined;
+    locatedCommitHash.value = '';
+  }, 2000);
+  return true;
+};
+const applyLocateCommitRequest = async () => {
+  const request = props.locateCommit;
+  if (!request || request.requestId === handledLocateCommitRequestId) return;
+  handledLocateCommitRequestId = request.requestId;
+  const contextKey = context.value?.contextKey;
+  const targetHash = request.hash.trim().toLowerCase();
+  if (!targetHash) return;
+  await nextTick();
+  if (context.value?.contextKey !== contextKey) return;
+
+  let row = findGraphRowByHash(targetHash);
+  if (!row && findRawCommitByHash(targetHash)) {
+    // 目标提交已加载但被过滤器隐藏：清空过滤器后重新布局
+    clearCommitFilters();
+    await nextTick();
+    row = findGraphRowByHash(targetHash);
+  }
+  let loadMoreAttempts = 0;
+  while (!row && loadMoreAttempts < 100) {
+    loadMoreAttempts += 1;
+    if (!snapshot.value?.hasMoreCommits) break;
+    await loadMore();
+    if (context.value?.contextKey !== contextKey) return;
+    row = findGraphRowByHash(targetHash);
+    if (!row && findRawCommitByHash(targetHash)) {
+      clearCommitFilters();
+      await nextTick();
+      row = findGraphRowByHash(targetHash);
+    }
+  }
+  if (!row) {
+    report('warning', `未在提交树中找到提交 ${request.hash.slice(0, 7)}，可能尚未加载或不在当前历史范围内。`);
+    return;
+  }
+  revealGraphRow(row);
+};
 const observeLoadMoreSentinel = () => {
   const root = graphScrollRef.value;
   const sentinel = loadMoreSentinelRef.value;
@@ -2234,6 +2314,12 @@ watch(
   { flush: 'post' },
 );
 watch(() => props.filterCommit?.requestId || 0, applyCommitFilterRequest, { immediate: true });
+watch(
+  () => props.locateCommit?.requestId || 0,
+  () => {
+    void applyLocateCommitRequest();
+  },
+);
 const handleAvatarCacheEvent = (event: Event) => {
   const repositoryContext = context.value;
   const detail = (event as CustomEvent<{
@@ -2315,6 +2401,7 @@ onBeforeUnmount(() => {
   pendingGraphScrollAnchor = null;
   graphScrollAnchorRestoreScheduled = false;
   window.clearTimeout(copiedTimer.value);
+  clearLocatedCommitHighlight();
   window.removeEventListener('pointerdown', handleWindowPointerDown);
   window.removeEventListener('resize', handleFloatingViewportChange);
   window.removeEventListener('scroll', handleFloatingViewportChange, true);
@@ -2510,13 +2597,20 @@ onBeforeUnmount(() => {
               <div
                 role="button"
                 tabindex="0"
-                v-memo="[row, isCommitSelected(row.commit.hash), expandedCommitFiles[row.commit.hash]]"
+                v-memo="[
+                  row,
+                  isCommitSelected(row.commit.hash),
+                  isCommitLocated(row.commit.hash),
+                  expandedCommitFiles[row.commit.hash],
+                ]"
                 :aria-expanded="isCommitFilesExpanded(row.commit.hash)"
                 :aria-controls="`git-commit-files-${row.commit.hash}`"
                 :class="
                   cn(
                     'group absolute left-0 z-10 grid w-full min-w-0 cursor-pointer items-center gap-px px-1 text-xs transition-colors hover:bg-surface-container-high',
                     isCommitSelected(row.commit.hash) && 'bg-primary/10 shadow-[inset_2px_0_0_var(--color-primary)]',
+                    isCommitLocated(row.commit.hash) &&
+                      'bg-primary/15 shadow-[inset_2px_0_0_var(--color-primary)] ring-1 ring-inset ring-primary/40',
                   )
                 "
                 :style="{

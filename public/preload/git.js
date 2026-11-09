@@ -2203,7 +2203,7 @@ async function readGitStatusEntriesAsyncResult(repositoryPath) {
 }
 
 function readGitBranches(repositoryPath) {
-  const output = runGit(repositoryPath, ['branch', '--format=%(refname:short)%09%(HEAD)']);
+  const output = runGit(repositoryPath, ['branch', '--format=%(refname:short)%09%(HEAD)%09%(objectname)']);
   if (!output) {
     return [];
   }
@@ -2211,9 +2211,15 @@ function readGitBranches(repositoryPath) {
   return output
     .split(/\r?\n/)
     .map((line) => {
-      const [name, marker] = line.split('\t');
+      const [name, marker, commitHash] = line.split('\t');
       const branchName = String(name || '').trim();
-      return branchName ? { name: branchName, current: String(marker || '').trim() === '*' } : null;
+      return branchName
+        ? {
+            name: branchName,
+            current: String(marker || '').trim() === '*',
+            commitHash: String(commitHash || '').trim() || undefined,
+          }
+        : null;
     })
     .filter(Boolean);
 }
@@ -2224,7 +2230,7 @@ async function readGitBranchesAsync(repositoryPath) {
 }
 
 async function readGitBranchesAsyncResult(repositoryPath) {
-  const outputResult = await runGitAsyncResult(repositoryPath, ['branch', '--format=%(refname:short)%09%(HEAD)']);
+  const outputResult = await runGitAsyncResult(repositoryPath, ['branch', '--format=%(refname:short)%09%(HEAD)%09%(objectname)']);
   if (!outputResult.ok) {
     return {
       ok: false,
@@ -2235,9 +2241,15 @@ async function readGitBranchesAsyncResult(repositoryPath) {
   const branches = outputResult.stdout
     .split(/\r?\n/)
     .map((line) => {
-      const [name, marker] = line.split('\t');
+      const [name, marker, commitHash] = line.split('\t');
       const branchName = String(name || '').trim();
-      return branchName ? { name: branchName, current: String(marker || '').trim() === '*' } : null;
+      return branchName
+        ? {
+            name: branchName,
+            current: String(marker || '').trim() === '*',
+            commitHash: String(commitHash || '').trim() || undefined,
+          }
+        : null;
     })
     .filter(Boolean);
   return { ok: true, value: branches };
