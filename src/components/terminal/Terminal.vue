@@ -766,7 +766,7 @@ onBeforeUnmount(() => {
     <BaseModal
       :open="historyDialogOpen"
       :width="896"
-      height="min(42rem,calc(100vh-2rem))"
+      height="min(42rem, calc(100vh - 2rem))"
       labelledby="runtime-log-history-title"
       body-class="p-0 flex flex-col"
       @close="closeHistoryDialog"

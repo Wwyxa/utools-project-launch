@@ -112,7 +112,10 @@ grid auto-row intrinsic sizing: the uTools webview and modern Chromium disagree
 on `flex-1` (basis 0%) content contribution, so async-filled panes overflow the
 body and one window-edge scrollbar takes over. Size the content layer with
 `body-class` flex + `flex-1 min-h-0 overflow-hidden` and pin rows via
-`grid-rows-[minmax(0,1fr)]`; only inner scrollers may scroll.
+`grid-rows-[minmax(0,1fr)]`; only inner scrollers may scroll. The `height` prop
+only holds when the value parses: CSS requires whitespace around `+`/`-` in
+`calc()` (`calc(100vh - 2rem)`); an unspaced form silently invalidates the
+whole declaration and the panel falls back to content height.
 
 ## Git Surface Ownership
 
