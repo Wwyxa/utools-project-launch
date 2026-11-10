@@ -768,7 +768,7 @@ onBeforeUnmount(() => {
       :width="896"
       height="min(42rem,calc(100vh-2rem))"
       labelledby="runtime-log-history-title"
-      body-class="p-0"
+      body-class="p-0 flex flex-col"
       @close="closeHistoryDialog"
     >
       <template #header>
@@ -789,7 +789,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </template>
-      <div class="grid h-full min-h-0 grid-cols-1 md:grid-cols-[15rem_minmax(0,1fr)]">
+      <div class="grid flex-1 min-h-0 overflow-hidden grid-cols-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[15rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
               <aside
                 class="flex min-h-0 max-h-48 flex-col border-b border-border-subtle md:max-h-none md:border-b-0 md:border-r"
               >

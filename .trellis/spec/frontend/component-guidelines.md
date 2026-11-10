@@ -107,6 +107,12 @@ fixed/absolute/sticky positioning. Check visual changes during developer host
 validation.
 For fixed menus and date pickers, keep positioning and measurement refs on the
 outer shell and constrain an inner scroller with `min-h-0` in a flex column.
+Fixed-height `BaseModal` bodies must not rely on `h-full` percentage chains or
+grid auto-row intrinsic sizing: the uTools webview and modern Chromium disagree
+on `flex-1` (basis 0%) content contribution, so async-filled panes overflow the
+body and one window-edge scrollbar takes over. Size the content layer with
+`body-class` flex + `flex-1 min-h-0 overflow-hidden` and pin rows via
+`grid-rows-[minmax(0,1fr)]`; only inner scrollers may scroll.
 
 ## Git Surface Ownership
 
