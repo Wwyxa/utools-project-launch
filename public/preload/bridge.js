@@ -185,106 +185,11 @@ window.projectBridge = {
   getRuntimeRecordRetention,
   updateRuntimeRecordRetention,
   clearRuntimeRecords,
-  appendRuntimeOperationLog,
   loadRuntimeAutomationState,
   saveRuntimeAutomationState,
   saveRuntimeAutomationExecution,
   openPath,
   showItemInFolder: (targetPath) => shell.showItemInFolder(expandPath(targetPath)),
 };
-
-const runtimeOperationLabels = {
-  stageGitFile: "Git 暂存",
-  unstageGitFile: "Git 取消暂存",
-  discardGitFile: "Git 丢弃修改",
-  stageGitFiles: "Git 批量暂存",
-  unstageGitFiles: "Git 批量取消暂存",
-  discardGitFiles: "Git 批量丢弃修改",
-  commitGitStaged: "Git 提交",
-  amendGitCommit: "Git 修改提交",
-  undoLastGitCommit: "Git 撤回提交",
-  cherryPickGitCommit: "Git Cherry-pick",
-  revertGitCommit: "Git Revert",
-  createGitStash: "Git 保存 Stash",
-  applyGitStash: "Git 应用 Stash",
-  popGitStash: "Git 弹出 Stash",
-  dropGitStash: "Git 删除 Stash",
-  switchGitBranch: "Git 切换分支",
-  checkoutGitCommit: "Git 检出提交",
-  createGitBranch: "Git 创建分支",
-  createGitTag: "Git 创建标签",
-  deleteGitTag: "Git 删除标签",
-  pushGitTag: "Git 推送标签",
-  renameGitBranch: "Git 重命名分支",
-  deleteGitBranch: "Git 删除分支",
-  checkoutGitRemoteBranch: "Git 检出远端分支",
-  fetchGitRemote: "Git Fetch",
-  fetchGitRemoteByName: "Git Fetch",
-  pullGitRemote: "Git Pull",
-  pushGitRemote: "Git Push",
-  mergeGitBaseBranch: "Git 合并分支",
-  abortGitMerge: "Git 中止合并",
-  integrateGitCommit: "Git 合并或变基",
-  continueGitRebase: "Git 继续变基",
-  skipGitRebase: "Git 跳过变基提交",
-  abortGitRebase: "Git 中止变基",
-  initializeGitRepository: "Git 初始化仓库",
-  publishGitBranch: "Git 发布分支",
-  addGitRemote: "Git 添加远端",
-  setGitRemoteUrl: "Git 修改远端",
-  renameGitRemote: "Git 重命名远端",
-  removeGitRemote: "Git 删除远端",
-  deleteGitRemoteBranch: "Git 删除远端分支",
-  createProjectEntry: "创建项目文件",
-  renameProjectEntry: "重命名项目文件",
-  deleteProjectEntry: "删除项目文件",
-  writeProjectFile: "保存项目文件",
-  openTerminal: "打开终端",
-  openExternalApplication: "打开外部应用",
-  downloadIconPack: "安装图标包",
-  verifyIconPackInstall: "验证图标包",
-  removeIconPack: "移除图标包",
-  downloadProjectLaunchService: "安装后台执行器",
-  verifyProjectLaunchServiceInstall: "验证后台执行器",
-  startProjectLaunchService: "启动后台执行器",
-  stopProjectLaunchService: "停止后台执行器",
-  createBackup: "创建备份",
-  restoreBackup: "恢复备份",
-  deleteBackup: "删除备份",
-  exportCloudBackup: "导出备份",
-  runMigration: "迁移存储",
-  deferMigration: "稍后处理迁移",
-  abandonMigration: "结束旧数据迁移",
-  executeCleanup: "清理数据",
-  testAiConnection: "测试 AI 连接",
-  verifyGithubAuthToken: "验证 GitHub 凭证",
-  createGithubPullRequest: "创建 GitHub PR",
-  updateGithubPullRequest: "保存 GitHub PR 修改",
-  analyzeWithAi: "AI 分析",
-  analyzeWithAiStream: "流式 AI 分析",
-};
-[
-  "unstageGitFile", "unstageGitFiles", "discardGitFile", "discardGitFiles", "commitGitStaged", "amendGitCommit", "undoLastGitCommit",
-  "cherryPickGitCommit", "revertGitCommit", "createGitStash", "applyGitStash", "popGitStash", "dropGitStash",
-  "switchGitBranch", "checkoutGitCommit", "createGitBranch", "renameGitBranch", "deleteGitBranch",
-  "checkoutGitRemoteBranch", "createGitTag", "deleteGitTag", "pushGitTag", "pullGitRemote", "pushGitRemote",
-  "mergeGitBaseBranch", "abortGitMerge", "initializeGitRepository", "publishGitBranch", "addGitRemote",
-  "setGitRemoteUrl", "renameGitRemote", "removeGitRemote", "deleteGitRemoteBranch",
-].forEach((method) => {
-  const original = window.projectBridge[method];
-  window.projectBridge[method] = (projectPath, ...args) => {
-    const repositoryPath = findGitRoot(projectPath);
-    if (repositoryPath) {
-      const rebase = readGitRebasePresence(repositoryPath);
-      if (!rebase.ok) return rebase;
-      if (rebase.inProgress) return { ok: false, message: "变基进行中，请先继续、跳过或中止变基。" };
-    }
-    return original(projectPath, ...args);
-  };
-});
-
-Object.entries(runtimeOperationLabels).forEach(([method, label]) => {
-  window.projectBridge[method] = wrapRuntimeOperation(label, window.projectBridge[method]);
-});
 
 recordStartupTiming("preload-bridge-ready");

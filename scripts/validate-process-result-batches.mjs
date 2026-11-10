@@ -376,7 +376,6 @@ globalThis.window = {
     loadRuntimeAutomationState: () => [],
     saveRuntimeAutomationState: () => ({ ok: true }),
     saveRuntimeAutomationExecution: () => ({ ok: true }),
-    appendRuntimeOperationLog: () => ({ ok: true }),
     loadUiPreferences: () => ({
       schemaVersion: 1,
       projectDetails: { tabOrder: ["info", "scripts", "automation", "files", "git", "memo"] },

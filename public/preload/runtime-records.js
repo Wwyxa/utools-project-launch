@@ -140,6 +140,7 @@ function runtimeRecordTombstone(record) {
 function runtimeRecordOwnerAlive(record) {
   if (!runtimeRecordIsActive(record)) return false;
   if (!Number.isInteger(record.writerPid) || record.writerPid <= 0) return true;
+  if (record.writerPid === process.pid) return runtimeRecordWriters.has(record.runId);
   try {
     process.kill(record.writerPid, 0);
     return true;
@@ -309,20 +310,37 @@ function trimRuntimeRecord(runId, maximumBytes, record) {
   writeJsonFileAtomic(runtimeRecordPath(runId, "json"), record);
 }
 
+function runtimeRecordLockAgeMs(directory) {
+  try { return Date.now() - fs.statSync(path.join(directory, "owner.json")).mtimeMs; } catch (error) {
+    if (error.code !== "ENOENT") return Number.POSITIVE_INFINITY;
+  }
+  try { return Date.now() - fs.statSync(directory).mtimeMs; } catch { return Number.POSITIVE_INFINITY; }
+}
+
+// 持锁操作（清理、保留策略、自动任务保存）均为毫秒级，迁移是唯一可能较长的持锁方；
+// 超过该时长的锁视为残留（进程崩溃、Windows PID 复用等），允许后来者接管。
+const runtimeRecordLockStealMs = 5 * 60 * 1000;
+
 function withRuntimeRecordMaintenance(operation, required = false) {
   const directory = path.join(runtimeRecordsDirectory(), "maintenance.lock");
+  const takeOver = () => {
+    fs.rmSync(directory, { recursive: true, force: true });
+    try { fs.mkdirSync(directory, { mode: 0o700 }); return true; } catch (error) {
+      if (error.code === "EEXIST") return false;
+      throw error;
+    }
+  };
   const acquire = () => {
     try { fs.mkdirSync(directory, { recursive: false, mode: 0o700 }); return true; } catch (error) {
       if (error.code !== "EEXIST") throw error;
-      const owner = runtimeRecordReadJson(path.join(directory, "owner.json"));
+      let owner = null;
+      try { owner = runtimeRecordReadJson(path.join(directory, "owner.json")); } catch { return takeOver(); }
+      if (runtimeRecordLockAgeMs(directory) >= runtimeRecordLockStealMs) return takeOver();
       if (!owner || !Number.isInteger(owner.pid) || owner.pid <= 0) return false;
+      if (owner.pid === process.pid) return false;
       try { process.kill(owner.pid, 0); return false; } catch (error) {
         if (error.code !== "ESRCH") return false;
-        fs.rmSync(directory, { recursive: true });
-        try { fs.mkdirSync(directory, { mode: 0o700 }); return true; } catch (error) {
-          if (error.code === "EEXIST") return false;
-          throw error;
-        }
+        return takeOver();
       }
     }
   };
@@ -333,8 +351,12 @@ function withRuntimeRecordMaintenance(operation, required = false) {
   }
   const nonce = crypto.randomBytes(16).toString("hex");
   const release = () => {
-    const owner = runtimeRecordReadJson(path.join(directory, "owner.json"));
-    if (!owner || owner.nonce === nonce) fs.rmSync(directory, { recursive: true, force: true });
+    let owned = true;
+    try {
+      const owner = runtimeRecordReadJson(path.join(directory, "owner.json"));
+      if (owner && owner.nonce !== nonce) owned = false;
+    } catch { owned = true; }
+    if (owned) fs.rmSync(directory, { recursive: true, force: true });
   };
   try {
     writeJsonFileAtomic(path.join(directory, "owner.json"), { pid: process.pid, nonce });
@@ -393,7 +415,7 @@ function enforceRuntimeRecordRetentionUnlocked() {
 
 async function listRuntimeRecords(projectId) {
   return (await readRuntimeRecordsAsync(projectId)).filter((record) =>
-    (!runtimeRecordIsActive(record) || record.source === "diagnostic"))
+    (record.source !== "operation" && (!runtimeRecordIsActive(record) || record.source === "diagnostic")))
     .sort((left, right) => Date.parse(right.endedAt || right.startedAt) - Date.parse(left.endedAt || left.startedAt));
 }
 
@@ -468,47 +490,11 @@ function clearRuntimeRecordsUnlocked(scope) {
   return { deletedCount, releasedBytes };
 }
 
-function appendRuntimeOperationLog(projectId, log, scriptId = "") {
-  try {
-    const runId = beginRuntimeRecord({ projectId, scriptId, label: scriptId || "操作记录" }, "operation");
-    appendRuntimeRecordEvent({ runId, type: "stdout", message: log.message, level: log.type });
-    appendRuntimeRecordEvent({ runId, type: "exit", code: log.type === "ERROR" ? 1 : 0 });
-    return { ok: true };
-  } catch (error) { return localStateWriteError(error); }
-}
-
 function appendRuntimeDiagnostic(event) {
   try {
     if (!runtimeDiagnosticRecordId) runtimeDiagnosticRecordId = beginRuntimeRecord({ projectId: "__plugin__", scriptId: "", label: "插件诊断" }, "diagnostic");
     appendRuntimeRecordEvent({ runId: runtimeDiagnosticRecordId, type: "stdout", message: String(event), level: "INFO" });
   } catch { console.error("[utools-project-launch] Diagnostic persistence failed."); }
-}
-
-function wrapRuntimeOperation(label, operation) {
-  return function (...args) {
-    let projectId = "__plugin__";
-    const context = args[0];
-    try {
-      if (typeof context?.projectId === "string") projectId = context.projectId;
-      else if (typeof context === "string") {
-        const project = readProjects().find((item) => item.id === context || expandPath(item.path) === expandPath(context));
-        if (project) projectId = project.id;
-      }
-    } catch {}
-    const runId = beginRuntimeRecord({ projectId, scriptId: "", label }, "operation");
-    appendRuntimeRecordEvent({ runId, type: "stdout", message: label, level: "INFO" });
-    const finish = (result, thrown = false) => {
-      const failed = thrown || result?.ok === false || result?.launched === false || result?.accepted === false;
-      appendRuntimeRecordEvent({ runId, type: "stdout", message: failed ? `${label}: 失败` : `${label}: 完成`, level: failed ? "ERROR" : "SUCCESS" });
-      appendRuntimeRecordEvent({ runId, type: "exit", code: failed ? 1 : 0 });
-      return result;
-    };
-    try {
-      const result = operation.apply(this, args);
-      if (result && typeof result.then === "function") return result.then((value) => finish(value), (error) => { finish(null, true); throw error; });
-      return finish(result);
-    } catch (error) { finish(null, true); throw error; }
-  };
 }
 
 function runtimeAutomationStatePath(projectId) {

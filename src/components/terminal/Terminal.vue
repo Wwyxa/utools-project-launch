@@ -852,7 +852,7 @@ onBeforeUnmount(() => {
                         {{ historyRunCommand(run) }}
                       </span>
                       <span class="mt-1 flex items-center justify-between gap-2 text-[9px] text-on-surface-variant">
-                        <span>{{ t.terminal.historySources[run.source] }}</span>
+                        <span>{{ (t.terminal.historySources as Record<string, string>)[run.source] ?? run.source }}</span>
                         <span>{{ t.terminal.historySize }} {{ formatHistoryBytes(run.sizeBytes) }}</span>
                         <span
                           v-if="run.truncated"

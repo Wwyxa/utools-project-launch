@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import * as crypto from "node:crypto";
+import { spawn } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RuntimeRecord, RuntimeRecordLog, ProjectLaunchServiceLogRetentionPolicy } from "../src/types";
@@ -11,7 +12,7 @@ function openRecords(directory = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-
   if (!directories.includes(directory)) directories.push(directory);
   const api = runInNewContext(fs.readFileSync("public/preload/runtime-records.js", "utf8") + `
     ({ beginRuntimeRecord, appendRuntimeRecordEvent, listRuntimeRecords, readRuntimeRecordLogPage,
-      clearRuntimeRecords, updateRuntimeRecordRetention, getRuntimeRecordRetention, wrapRuntimeOperation,
+      clearRuntimeRecords, updateRuntimeRecordRetention, getRuntimeRecordRetention,
       saveRuntimeAutomationState, loadRuntimeAutomationState, saveRuntimeAutomationExecution })`, {
     fs: recordFs, path, crypto, process, Buffer, console, setTimeout, clearTimeout,
     pluginLocalDataDirectory: () => directory,
@@ -28,8 +29,7 @@ function openRecords(directory = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-
     readRuntimeRecordLogPage(runId: string, offset?: number): Promise<RuntimeRecordLog>;
     clearRuntimeRecords(scope?: { runId: string } | { projectId: string }): Promise<unknown>;
     updateRuntimeRecordRetention(policy: ProjectLaunchServiceLogRetentionPolicy): Promise<unknown>;
-    getRuntimeRecordRetention(): Promise<{ policy: ProjectLaunchServiceLogRetentionPolicy; usage: { totalBytes: number } }>;
-    wrapRuntimeOperation(label: string, operation: (payload: unknown) => unknown): (payload: unknown) => unknown;
+    getRuntimeRecordRetention(): Promise<{ policy: ProjectLaunchServiceLogRetentionPolicy; usage: { fileCount: number; totalBytes: number } }>;
     saveRuntimeAutomationState(projectId: string, tasks: import("../src/types").RuntimeAutomationTaskState[]): { ok: boolean };
     loadRuntimeAutomationState(projectId: string): import("../src/types").RuntimeAutomationTaskState[];
     saveRuntimeAutomationExecution(execution: import("../src/types").ProjectLaunchServiceAutomationExecution): { ok: boolean };
@@ -37,6 +37,47 @@ function openRecords(directory = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-
   return { api, directory };
 }
 afterEach(() => { for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true }); });
+
+function writeMaintenanceLock(
+  directory: string,
+  owner: Record<string, unknown> | string | null,
+  ageMs = 0,
+): string {
+  const lock = path.join(directory, "runtime", "maintenance.lock");
+  fs.mkdirSync(lock, { recursive: true });
+  fs.rmSync(path.join(lock, "owner.json"), { force: true });
+  if (owner !== null) {
+    fs.writeFileSync(path.join(lock, "owner.json"), typeof owner === "string" ? owner : JSON.stringify(owner));
+  }
+  if (ageMs > 0) {
+    const timestamp = new Date(Date.now() - ageMs);
+    fs.utimesSync(lock, timestamp, timestamp);
+    if (owner !== null) fs.utimesSync(path.join(lock, "owner.json"), timestamp, timestamp);
+  }
+  return lock;
+}
+
+function spawnAliveProcess(): { pid: number; stop: () => Promise<void> } {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  return {
+    pid: child.pid!,
+    stop: async () => {
+      child.kill();
+      for (let attempt = 0; attempt < 100; attempt++) {
+        try { process.kill(child.pid!, 0); } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    },
+  };
+}
+
+async function spawnDeadPid(): Promise<number> {
+  const child = spawnAliveProcess();
+  await child.stop();
+  return child.pid;
+}
 
 describe("common runtime records", () => {
   it("clears all completed project logs without affecting other projects or active runs", async () => {
@@ -110,16 +151,60 @@ describe("common runtime records", () => {
     expect(fs.existsSync(path.join(directory, "runtime/logs", `${runId}.json`))).toBe(false);
   });
 
-  it("records operation failures without persisting sensitive arguments", async () => {
-    const { api } = openRecords();
-    const result = { ok: false };
-    const invoke = api.wrapRuntimeOperation("Save file", () => result);
-    expect(invoke({ projectId: "project", apiKey: "TOP-SECRET", content: "PRIVATE-CONTENT" })).toBe(result);
-    const records = await api.listRuntimeRecords("project");
-    expect(records[0]?.status).toBe("failed");
-    const events = await api.readRuntimeRecordLogPage(records[0]!.runId);
-    expect(JSON.stringify(events)).not.toContain("TOP-SECRET");
-    expect(JSON.stringify(events)).not.toContain("PRIVATE-CONTENT");
+  it("takes over stale maintenance locks left by crashed or recycled writers", async () => {
+    const { api, directory } = openRecords();
+    const staleAge = 6 * 60 * 1000;
+    const deadPid = await spawnDeadPid();
+    writeMaintenanceLock(directory, { pid: deadPid, nonce: "crashed" });
+    await expect(api.clearRuntimeRecords()).resolves.toMatchObject({ deletedCount: 0 });
+    expect(fs.existsSync(path.join(directory, "runtime", "maintenance.lock"))).toBe(false);
+
+    const recycled = spawnAliveProcess();
+    try {
+      writeMaintenanceLock(directory, { pid: recycled.pid, nonce: "reused" }, staleAge);
+      await expect(api.clearRuntimeRecords()).resolves.toMatchObject({ deletedCount: 0 });
+    } finally { await recycled.stop(); }
+
+    writeMaintenanceLock(directory, null, staleAge);
+    await expect(api.clearRuntimeRecords()).resolves.toMatchObject({ deletedCount: 0 });
+
+    writeMaintenanceLock(directory, "corrupt{");
+    await expect(api.clearRuntimeRecords()).resolves.toMatchObject({ deletedCount: 0 });
+    expect(fs.existsSync(path.join(directory, "runtime", "maintenance.lock"))).toBe(false);
+  });
+
+  it("keeps mutual exclusion for fresh locks owned by a live process", async () => {
+    const { api, directory } = openRecords();
+    const alive = spawnAliveProcess();
+    try {
+      writeMaintenanceLock(directory, { pid: alive.pid, nonce: "live" });
+      await expect(api.clearRuntimeRecords()).rejects.toThrow("运行记录正在维护，请稍后重试。");
+      writeMaintenanceLock(directory, null);
+      await expect(api.clearRuntimeRecords()).rejects.toThrow("运行记录正在维护，请稍后重试。");
+    } finally { await alive.stop(); }
+    writeMaintenanceLock(directory, { pid: alive.pid, nonce: "dead" });
+    await expect(api.clearRuntimeRecords()).resolves.toMatchObject({ deletedCount: 0 });
+    expect(fs.existsSync(path.join(directory, "runtime", "maintenance.lock"))).toBe(false);
+  });
+
+  it("keeps legacy operation records counted and clearable but out of history listings", async () => {
+    const { api, directory } = openRecords();
+    const legacyRunId = crypto.createHash("sha256").update("legacy-operation").digest("hex").slice(0, 32);
+    const logsDirectory = path.join(directory, "runtime", "logs");
+    fs.mkdirSync(logsDirectory, { recursive: true });
+    fs.writeFileSync(path.join(logsDirectory, `${legacyRunId}.json`), JSON.stringify({
+      schemaVersion: 1, runId: legacyRunId, source: "operation", projectId: "project", scriptId: "",
+      label: "Git 提交", status: "exited", startedAt: new Date().toISOString(),
+    }));
+    fs.writeFileSync(path.join(logsDirectory, `${legacyRunId}.log`), `${JSON.stringify({
+      cursor: 1, timestamp: new Date().toISOString(), type: "stdout", runId: legacyRunId,
+      projectId: "project", scriptId: "", message: "Git 提交: 完成", level: "SUCCESS",
+    })}\n`);
+    expect(await api.listRuntimeRecords("project")).toEqual([]);
+    expect((await api.getRuntimeRecordRetention()).usage.fileCount).toBe(1);
+    await expect(api.clearRuntimeRecords()).resolves.toMatchObject({ deletedCount: 1 });
+    expect((await api.getRuntimeRecordRetention()).usage.fileCount).toBe(0);
+    expect(await api.listRuntimeRecords("project")).toEqual([]);
   });
 
   it("rejects concurrent automation claims and keeps claims after log cleanup", async () => {

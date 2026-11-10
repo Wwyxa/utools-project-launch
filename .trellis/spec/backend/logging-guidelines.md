@@ -47,10 +47,12 @@ or history reads. `public/preload/runtime-records.js` and
 - `runtime/logs/<32-lowercase-hex-id>.json`: `schemaVersion:1`, `runId`,
   `source`, `projectId`, `scriptId`, `label`, `status`, ISO `startedAt`/`endedAt`,
   `writerPid`, `truncated`; optional command, durable-write error and execution.
-- Source is `preload`, `service`, `operation`, `automation`, or `diagnostic`.
-  Each record has one writer. Go publishes completion metadata after terminal
-  output flush. A dead writer appears as `lost`; that never authorizes PID
-  control.
+- Source is `preload`, `service`, `automation`, or `diagnostic`. `operation`
+  records are legacy data only: no writer creates them and history listings
+  exclude them, but retention usage keeps counting them and cleanup still
+  removes them for backward compatibility. Each record has one writer. Go
+  publishes completion metadata after terminal output flush. A dead writer
+  appears as `lost`; that never authorizes PID control.
 - `.log` files contain complete JSONL process-shaped events: cursor, timestamp,
   type, run/project/script identities and optional message/result/level.
   Both owners record `stdin` as submitted, without the appended delivery newline or automatic redaction.
@@ -69,7 +71,10 @@ or history reads. `public/preload/runtime-records.js` and
   records/output but existing active automation records must still finish and
   become eligible for history and cleanup.
 - `runtime/maintenance.lock/owner.json` serializes global retention, cleanup and
-  claims. Preload removes a stale lock only when its PID is proven absent.
+  claims. Preload takes over a lock whose owner is proven dead, whose owner
+  metadata is missing from an old lock directory or unreadable, or whose owner
+  metadata is older than five minutes (guards against crashed writers and
+  reused Windows PIDs); a fresh lock owned by a live process still blocks.
   Writers only truncate their own active output; completed records are evicted first.
 - Normal runtime reads and policy use the shared runtime directory exclusively;
   history queries and cleanup never import old service files or fall back to old
@@ -106,9 +111,11 @@ or history reads. `public/preload/runtime-records.js` and
   refresh them. Dashboard and project summaries use this same task history,
   without filtering by service enablement. Task caches retain twenty entries,
   while the history dialog receives all retained results, deduplicated by id.
-- Bridge operation records capture category/result, not arguments, keys, env
-  maps, file bodies or AI request/response content. Process output is not a
-  general secret-redaction mechanism.
+- Runtime records persist script, service and automation output only. UI `addLog`
+  entries stay in the live Pinia index; bridge operations, file edits and
+  settings actions never create records or persist arguments, keys, env maps,
+  file bodies or AI request/response content. Process output is not a general
+  secret-redaction mechanism.
 
 ### 4. Validation & Error Matrix
 
@@ -126,7 +133,7 @@ or history reads. `public/preload/runtime-records.js` and
 ### 5. Good / Base / Bad Cases
 
 Good: a Go run completes, the service stops, and preload reads its JSONL history.
-Base: direct execution and operation history work without installing any service.
+Base: direct execution and run history work without installing any service.
 Bad: renderer event replay writes service output again, or clearing logs resets
 claims and repeats an already-started task.
 
@@ -134,7 +141,9 @@ claims and repeats an already-started task.
 
 `tests/runtimeRecords.test.ts` covers persisted output across reloads, UTF-8
 pagination, cleanup isolation and active-writer protection, write-failure
-recovery, input validation, sensitive argument omission, and automation claims.
+recovery, input validation, stale maintenance-lock takeover (dead writer,
+recycled PID, missing or corrupt owner metadata) with fresh-lock exclusion, and
+automation claims.
 `validate:project-storage` covers initial migration of running output, orphan logs,
 Unicode diagnostic pagination, policy preservation, lock failure and conflict
 retry without duplicate records or intermediate directories. It also covers

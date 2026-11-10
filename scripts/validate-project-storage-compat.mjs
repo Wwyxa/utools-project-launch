@@ -2047,8 +2047,18 @@ cleanupBridge(cleanupBridgeFixture);
   fs.mkdirSync(serviceDirectory, { recursive: true });
   fs.writeFileSync(path.join(serviceDirectory, "state.json"), '{"schemaVersion":1}');
   await fixture.bridge.updateRuntimeRecordRetention(migrationLogPolicy);
-  fixture.bridge.appendRuntimeOperationLog("cleanup-project", { type: "INFO", message: "preserved history" });
-  const runId = (await fixture.bridge.listRuntimeRecords("cleanup-project"))[0].runId;
+  const preservedRunId = createHash("sha256").update("cleanup-preserved-history").digest("hex").slice(0, 32);
+  const preservedLogsDirectory = path.join(fixture.localDataDir, "runtime", "logs");
+  fs.mkdirSync(preservedLogsDirectory, { recursive: true });
+  fs.writeFileSync(path.join(preservedLogsDirectory, `${preservedRunId}.json`), JSON.stringify({
+    schemaVersion: 1, runId: preservedRunId, source: "preload", projectId: "cleanup-project", scriptId: "",
+    label: "Preserved history", status: "exited", startedAt: new Date().toISOString(),
+  }));
+  fs.writeFileSync(path.join(preservedLogsDirectory, `${preservedRunId}.log`), `${JSON.stringify({
+    cursor: 1, timestamp: new Date().toISOString(), type: "stdout", runId: preservedRunId,
+    projectId: "cleanup-project", scriptId: "", message: "preserved history", level: "INFO",
+  })}\n`);
+  const runId = preservedRunId;
   const schedulerPath = path.join(fixture.localDataDir, "runtime", "scheduler", "retained-claim.json");
   fs.mkdirSync(path.dirname(schedulerPath), { recursive: true });
   fs.writeFileSync(schedulerPath, '{"claim":"preserved"}');

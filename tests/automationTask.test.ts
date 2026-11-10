@@ -53,7 +53,6 @@ describe("automation task execution", () => {
       ...fallback, runCommand, sendProcessInput,
       saveRuntimeAutomationState: vi.fn(() => ({ ok: true })),
       saveRuntimeAutomationExecution: vi.fn(() => ({ ok: true })),
-      appendRuntimeOperationLog: vi.fn(() => ({ ok: true })),
     };
 
     const { useStore } = await import("../src/store/useStore");

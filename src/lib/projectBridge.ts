@@ -1090,9 +1090,6 @@ const fallbackBridge: ProjectBridge = {
   async clearRuntimeRecords() {
     throw browserPreviewError("清理运行记录");
   },
-  appendRuntimeOperationLog() {
-    return { ok: false, error: "浏览器预览无法保存运行记录。" };
-  },
   loadRuntimeAutomationState() {
     return [];
   },

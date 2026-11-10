@@ -2058,7 +2058,6 @@ export interface ProjectBridge {
     policy: ProjectLaunchServiceLogRetentionPolicy,
   ): Promise<ProjectLaunchServiceLogRetentionStatus>;
   clearRuntimeRecords(scope?: ProjectLaunchServiceLogClearScope): Promise<ProjectLaunchServiceLogClearResult>;
-  appendRuntimeOperationLog(projectId: string, log: LogEntry, scriptId?: string): LocalStateWriteResult;
   loadRuntimeAutomationState(projectId: string): RuntimeAutomationTaskState[];
   saveRuntimeAutomationState(projectId: string, tasks: RuntimeAutomationTaskState[]): LocalStateWriteResult;
   saveRuntimeAutomationExecution(execution: ProjectLaunchServiceAutomationExecution): LocalStateWriteResult;
