@@ -963,7 +963,7 @@
   font-size: 1.05rem;
 }
 
-/* 紧凑变体：弹窗等小字号场景，标题随容器字号等比缩放。 */
+/* 紧凑变体：弹窗、tooltip、备忘录、文件预览等小字号场景，标题随容器字号等比缩放。 */
 .memo-rendered--compact h1,
 .memo-rendered--compact h2,
 .memo-rendered--compact h3,

@@ -1993,10 +1993,12 @@ watch(filterQuery, (query) => {
           </div>
           <div
             v-else-if="selectedFile.previewKind === 'text' && isMarkdownPreview && !isEditing && !isFindOpen"
-            class="h-full bg-surface-container-lowest"
+            class="h-full bg-surface-container-lowest text-[12px] leading-relaxed"
           >
+            <!-- 字号设在父级：.memo-rendered 的 font-size:inherit 会压过同元素上的字号工具类；
+                 标题用 compact 变体随容器字号等比缩放。 -->
             <div
-              class="memo-rendered themed-scrollbar h-full overflow-auto px-6 py-5 text-on-surface"
+              class="memo-rendered memo-rendered--compact themed-scrollbar h-full overflow-auto px-6 py-5 text-on-surface"
               v-html="renderedMarkdown"
             />
           </div>

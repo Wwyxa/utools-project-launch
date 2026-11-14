@@ -382,7 +382,7 @@ onBeforeUnmount(flushMemo);
         class="themed-scrollbar min-h-0 flex-1 overflow-y-auto bg-surface-container-lowest px-4 py-4 text-xs leading-6 text-on-surface"
         @dblclick="enterEdit"
       >
-        <div v-if="hasMemo" class="memo-rendered" v-html="renderedMemo" />
+        <div v-if="hasMemo" class="memo-rendered memo-rendered--compact" v-html="renderedMemo" />
         <div v-else class="flex h-full items-center justify-center text-xs leading-6 text-on-surface-variant">
           {{ t.memo.placeholder }}
         </div>

@@ -2879,7 +2879,7 @@ onBeforeUnmount(() => {
             "
           >
             <div
-              class="memo-rendered commit-tooltip-rendered block text-on-surface"
+              class="memo-rendered memo-rendered--compact commit-tooltip-rendered block text-on-surface"
               v-html="commitTooltipContent.renderedBody"
             />
           </div>
