@@ -129,6 +129,8 @@ whole declaration and the panel falls back to content height.
 - Use full commit/parent ids, structured ref presentation, and kind-qualified
   color identity. Shared graph/ref helpers own topology and badge derivation;
   components do not reconstruct them from display strings.
+  Branch badges inherit the target node's color unless the ref has an explicit
+  color. Use that fill with the theme's panel surface as the foreground.
 - Keep only the visible tooltip details reactive. Use bounded repository/hash
   caches, preloaded short stats, and optional avatars; failed avatar loading
   falls back to initials. Load avatars only on tooltip demand; do not prefetch

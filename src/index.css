@@ -664,40 +664,15 @@
   white-space: nowrap;
 }
 
-.git-ref-badge--dense-label {
-  max-width: 100px;
-}
-
-.git-ref-badge--dense-label > span:last-child {
-  min-width: 0;
-  max-width: calc(100px - 1.5rem);
-}
-
-.git-ref-badge--dense-label > svg {
-  flex: 0 0 auto;
-}
-
 .git-ref-badge--history {
-  height: auto;
-  min-height: 18px;
-  align-self: stretch;
-  margin-block: 1px;
-}
-
-.git-ref-badge--history:not(.git-ref-badge--dense-label) {
-  height: 18px;
+  max-width: 128px;
   align-self: center;
-  border-radius: 50%;
 }
 
 .git-ref-badge--history-icon {
   width: 18px;
   justify-content: center;
   padding-inline: 0;
-}
-
-.git-ref-badge--history-icon > svg {
-  flex: 0 0 auto;
 }
 
 .git-ref-badge--tooltip {
@@ -714,29 +689,14 @@
 }
 
 .git-ref-badge--graph-linked {
-  border-color: var(--git-ref-graph-color);
+  border-color: transparent;
   background-color: var(--git-ref-graph-color);
-  color: #fff;
-}
-
-/* Dark graph colors are brightened for line visibility, so a solid fill is
-   glaring on badges — use a soft tint with the graph color as text instead. */
-.dark .git-ref-badge--graph-linked {
-  border-color: rgba(var(--git-ref-graph-color-rgb), 0.45);
-  background-color: rgba(var(--git-ref-graph-color-rgb), 0.14);
-  color: var(--git-ref-graph-color);
+  color: var(--color-surface-container-lowest);
+  font-weight: 500;
 }
 
 .git-ref-badge--current {
-  font-weight: 800;
-}
-
-.git-ref-badge--graph-linked.git-ref-badge--current {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.68);
-}
-
-.dark .git-ref-badge--graph-linked.git-ref-badge--current {
-  box-shadow: inset 0 0 0 1px rgba(var(--git-ref-graph-color-rgb), 0.6);
+  font-weight: 600;
 }
 
 .terminal-log-timestamp {

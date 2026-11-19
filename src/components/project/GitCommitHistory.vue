@@ -776,16 +776,11 @@ const refPresentation = (ref: GitCommitRefPresentationMember) => {
     className: cn(refBadgeBaseClass, 'border-border-subtle bg-surface-container-low text-on-surface-variant'),
   };
 };
-const gitRefColorRgb = (hexColor: string) => {
-  const value = Number.parseInt(hexColor.slice(1), 16);
-  return `${(value >> 16) & 0xff}, ${(value >> 8) & 0xff}, ${value & 0xff}`;
-};
 const refGraphAccentStyle = (ref: GitCommitRefPresentationMember) => {
   if (ref.graphColorIndex === undefined) return undefined;
-  const color = graphStrokeColor(ref.graphColorIndex);
-  return { '--git-ref-graph-color': color, '--git-ref-graph-color-rgb': gitRefColorRgb(color) };
+  return { '--git-ref-graph-color': graphStrokeColor(ref.graphColorIndex) };
 };
-const commitRefPresentation = (commit: ProjectGitCommitSummary) =>
+const commitRefPresentation = (commit: ProjectGitCommitSummary, branchGraphColorIndex?: number) =>
   presentGitCommitRefs(commit, {
     branch: snapshot.value?.branch,
     headHash: snapshot.value?.headHash,
@@ -795,14 +790,10 @@ const commitRefPresentation = (commit: ProjectGitCommitSummary) =>
     upstream: snapshot.value?.upstream,
     base: snapshot.value?.base,
     graphColorByRefIdentity: graphColorByRefIdentity.value,
+    branchGraphColorIndex,
   });
-const refPresentations = (commit: ProjectGitCommitSummary) =>
-  commitRefPresentation(commit).full.map((ref) => ({
-    ...refPresentation(ref),
-    graphAccentStyle: refGraphAccentStyle(ref),
-  }));
-const compactCommitRefPresentations = (commit: ProjectGitCommitSummary) =>
-  commitRefPresentation(commit).dense.members.map((ref) => ({
+const compactCommitRefPresentations = (row: GitCommitGraphRow) =>
+  commitRefPresentation(row.commit, row.nodeColorIndex).dense.members.map((ref) => ({
     ...refPresentation(ref),
     kind: ref.kind,
     showLabel: ref.display === 'label',
@@ -1180,7 +1171,12 @@ const commitTooltipSummaryForActiveCommit = computed<CommitTooltipSummary>(() =>
 });
 const commitTooltipRefs = computed(() => {
   const commit = commitTooltip.value?.commit;
-  return commit ? refPresentations(commit) : [];
+  if (!commit) return [];
+  const nodeColorIndex = graphRows.value.find((row) => row.commit.hash === commit.hash)?.nodeColorIndex;
+  return commitRefPresentation(commit, nodeColorIndex).full.map((ref) => ({
+    ...refPresentation(ref),
+    graphAccentStyle: refGraphAccentStyle(ref),
+  }));
 });
 
 const commitGitHubUrl = computed(() => {
@@ -2602,6 +2598,7 @@ onBeforeUnmount(() => {
                   isCommitSelected(row.commit.hash),
                   isCommitLocated(row.commit.hash),
                   expandedCommitFiles[row.commit.hash],
+                  store.iconPackColorMode,
                 ]"
                 :aria-expanded="isCommitFilesExpanded(row.commit.hash)"
                 :aria-controls="`git-commit-files-${row.commit.hash}`"
@@ -2645,28 +2642,27 @@ onBeforeUnmount(() => {
                     </div>
                     <div class="flex shrink-0 items-stretch gap-1 py-0.5">
                       <span
-                        v-for="ref in compactCommitRefPresentations(row.commit)"
+                        v-for="ref in compactCommitRefPresentations(row)"
                         :key="`${row.commit.hash}-${ref.kind}-${ref.refName}`"
                         :class="
                           cn(
                             ref.className,
                             'git-ref-badge--history',
                             ref.graphAccentStyle && 'git-ref-badge--graph-linked',
-                            ref.showLabel && 'git-ref-badge--dense-label',
                             !ref.showLabel && ref.count === 1 && 'git-ref-badge--history-icon',
-                            !ref.showLabel && ref.count > 1 && 'w-[18px] justify-center px-0',
                           )
                         "
                         :style="ref.graphAccentStyle"
                         :title="ref.title"
-                        ><span v-if="!ref.showLabel && ref.count > 1" class="text-[8px] leading-none">{{
+                        ><span v-if="!ref.showLabel && ref.count > 1" class="shrink-0 text-[9px] leading-none">{{
                           ref.count
                         }}</span
                         ><component
                           v-if="ref.icon"
                           :is="ref.icon"
                           :size="15"
-                          :stroke-width="2.25"
+                          :stroke-width="2"
+                          class="shrink-0"
                           aria-hidden="true"
                         /><span v-if="ref.showLabel" class="min-w-0 truncate">{{ ref.label }}</span></span
                       >

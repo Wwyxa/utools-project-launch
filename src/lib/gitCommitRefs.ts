@@ -12,6 +12,7 @@ export type GitCommitRefPresentationContext = Partial<
   Pick<ProjectGitSnapshot, "branch" | "headHash" | "isDetachedHead" | "branches" | "remotes" | "upstream" | "base">
 > & {
   graphColorByRefIdentity?: Readonly<Record<string, number>>;
+  branchGraphColorIndex?: number;
 };
 
 export interface GitCommitRefPresentationMember {
@@ -46,7 +47,7 @@ export interface GitCommitRefPresentation {
 }
 
 type SourceRef = Pick<ProjectGitCommitRef, "name"> & Partial<Pick<ProjectGitCommitRef, "kind" | "head">>;
-type Candidate = Omit<GitCommitRefPresentationMember, "priority" | "order" | "isCurrentHead"> & {
+type Candidate = Omit<GitCommitRefPresentationMember, "priority" | "order" | "isCurrentHead" | "groupKey"> & {
   sourceIndex: number;
   current: boolean;
   isHeadReference: boolean;
@@ -163,7 +164,6 @@ export const presentGitCommitRefs = (
       isCurrentUpstream,
       isCurrentBase,
       graphColorIndex,
-      groupKey: `${graphColorIndex ?? "none"}:${kind}`,
       sourceIndex,
       current: Boolean(ref.head),
       isHeadReference,
@@ -190,10 +190,16 @@ export const presentGitCommitRefs = (
         left.priority - right.priority || compareNames(left.name, right.name) || left.sourceIndex - right.sourceIndex,
     );
   const full = sortedCandidates.map(
-    ({ sourceIndex: _sourceIndex, current: _current, isHeadReference: _isHeadReference, ...member }, order) => ({
-      ...member,
-      order,
-    }),
+    ({ sourceIndex: _sourceIndex, current: _current, isHeadReference: _isHeadReference, ...member }, order) => {
+      const isBranch = member.kind === "local" || member.kind === "remote" || member.isCurrentHead;
+      const graphColorIndex = member.graphColorIndex ?? (isBranch ? context.branchGraphColorIndex : undefined);
+      return {
+        ...member,
+        graphColorIndex,
+        groupKey: `${graphColorIndex ?? "none"}:${member.kind}`,
+        order,
+      };
+    },
   );
   const members: GitCommitRefDenseMember[] = [];
   let remaining = full.slice();
