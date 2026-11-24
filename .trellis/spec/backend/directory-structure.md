@@ -2,9 +2,8 @@
 
 ## Preload
 
-`public/preload.js` loads the ordered modules in `public/preload/` into one
-CommonJS runtime. Those modules share lexical bindings; preserve dependency
-order when adding or moving functions. `bridge.js` exposes `window.projectBridge`.
+Use explicit CommonJS imports and exports in `public/preload/`. Resolve circular
+module references at call time. `bridge.js` exposes `window.projectBridge`.
 
 | Module                                                      | Ownership                                           |
 | ----------------------------------------------------------- | --------------------------------------------------- |
@@ -21,9 +20,7 @@ Keep native implementations here. Vue calls Pinia, Pinia calls
 Keep shared contracts in `src/types.ts`; do not expose raw Node modules to UI.
 
 `public/plugin.json` declares `preload.js`. `public/package.json` supplies the
-CommonJS boundary in the built plugin. The current source layout is a project
-choice: the uTools documentation allows building Node dependencies, so do not
-impose a platform-wide unbundled-code restriction.
+CommonJS boundary. Copy preload files verbatim into the release.
 
 ## Go Service
 

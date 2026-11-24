@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { runInNewContext } from "node:vm";
-import { gunzipSync } from "node:zlib";
+import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { loadPreload } from "../scripts/helpers/load-preload.mjs";
 
 const temporaryDirectories: string[] = [];
+const documentPrefix = "utools-project-launch/backup/";
+const attachmentPrefix = "utools-project-launch/backup-content/";
 const clone = <Value>(value: Value): Value => JSON.parse(JSON.stringify(value));
 function fixture() {
   const directory = mkdtempSync(join(tmpdir(), "project-backup-test-"));
@@ -15,9 +17,7 @@ function fixture() {
   const documents = new Map<string, Record<string, unknown>>();
   const attachments = new Map<string, Buffer>();
   const nodeRequire = createRequire(import.meta.url);
-  let failedAttachment = false;
   let failedRemoval = false;
-  let syncState: number | null = 0;
   const db = {
     get: (id: string) => clone(documents.get(id) || null),
     allDocs: (prefix: string) => clone([...documents.values()].filter((doc) => String(doc._id).startsWith(prefix))),
@@ -36,13 +36,12 @@ function fixture() {
       return { ok: true };
     },
     postAttachment: (id: string, bytes: Uint8Array) => {
-      if (failedAttachment) return { error: true };
       attachments.set(id, Buffer.from(bytes));
       documents.set(id, { _id: id });
       return { ok: true };
     },
     getAttachment: (id: string) => attachments.get(id) || null,
-    replicateStateFromCloud: () => syncState,
+    replicateStateFromCloud: () => 0,
   };
   const window = {
     projectBridge: undefined as unknown as import("../src/types").ProjectBridge,
@@ -55,9 +54,10 @@ function fixture() {
     },
     dispatchEvent: () => true,
   };
-  runInNewContext(readFileSync(resolve("public/preload.js"), "utf8"), {
+  loadPreload({
     require: (id: string) => (id === "electron" ? { shell: {} } : nodeRequire(id)),
     process: {
+      kill: process.kill.bind(process),
       platform: process.platform,
       arch: process.arch,
       pid: process.pid,
@@ -71,6 +71,7 @@ function fixture() {
     window,
     Buffer,
     console,
+    Date,
     URL,
     setTimeout,
     clearTimeout,
@@ -81,16 +82,35 @@ function fixture() {
     attachments,
     files,
     directory,
-    failAttachment: () => {
-      failedAttachment = true;
-    },
-    failRemoval: () => {
-      failedRemoval = true;
-    },
-    setSyncState: (value: number | null) => {
-      syncState = value;
+    failRemoval: (value = true) => {
+      failedRemoval = value;
     },
   };
+}
+
+function addAttachment(context: ReturnType<typeof fixture>, key: string, bytes: Buffer) {
+  const id = `${attachmentPrefix}${key}`;
+  context.documents.set(id, { _id: id, _rev: "1" });
+  context.attachments.set(id, bytes);
+}
+
+function writeCredentials(context: ReturnType<typeof fixture>, githubToken: string, apiKey: string, baseUrl: string) {
+  const file = join(context.directory, "local-state.v1.json");
+  expect(context.bridge.saveAiPreferences({
+    ...context.bridge.loadAiPreferences(),
+    provider: "openai-compatible",
+    model: "fixture-model",
+    baseUrl,
+    apiKey,
+  }).ok).toBe(true);
+  const state = JSON.parse(readFileSync(file, "utf8"));
+  state.preferences.githubAuth = { schemaVersion: 1, personalAccessToken: githubToken, source: "manual" };
+  writeFileSync(file, JSON.stringify(state));
+  return file;
+}
+
+function readBackupPayload(file: string) {
+  return JSON.parse(gunzipSync(readFileSync(file)).toString("utf8"));
 }
 
 const project = (id: string, visibility: "public" | "private" = "public") =>
@@ -155,6 +175,53 @@ describe("project backups through the real preload", () => {
     context.failRemoval();
     await expect(context.bridge.deleteBackup(created.id!)).rejects.toThrow("删除失败");
     expect((await context.bridge.listBackups()).entries).toHaveLength(1);
+    context.failRemoval(false);
+    await expect(context.bridge.deleteBackup(created.id!)).resolves.toEqual({ ok: true });
+    expect((await context.bridge.listBackups()).usage).toEqual({ entries: 0, totalBytes: 0 });
+  });
+
+  it("enforces cloud count and compressed size limits without removing existing backups", async () => {
+    const context = fixture();
+    const { id } = await context.bridge.createBackup({ destination: "utools" });
+    for (let index = 0; index < 19; index++) addAttachment(context, String(index), Buffer.alloc(8));
+    const before = await context.bridge.listBackups();
+    expect(before.usage.entries).toBe(20);
+    await expect(context.bridge.createBackup({ destination: "utools" })).rejects.toThrow("20 份");
+    expect((await context.bridge.listBackups()).usage).toEqual(before.usage);
+
+    for (let index = 4; index < 19; index++) await context.bridge.deleteBackup(`${documentPrefix}${index}`);
+    const existingId = String(context.documents.get(id!)?.attachmentId);
+    const fullAttachment = Buffer.alloc(10_000_000);
+    context.attachments.set(existingId, fullAttachment);
+    for (let index = 0; index < 4; index++) addAttachment(context, String(index), fullAttachment);
+    expect((await context.bridge.listBackups()).usage.totalBytes).toBe(50_000_000);
+    await expect(context.bridge.createBackup({ destination: "utools" })).rejects.toThrow("50 MB");
+    expect(context.attachments.size).toBe(5);
+    await expect(context.bridge.createBackup({ destination: "local" })).resolves.toHaveProperty("path");
+  });
+
+  it("excludes credentials from backup content and keeps existing credentials bound to their local service", async () => {
+    const source = fixture();
+    const sourceStatePath = writeCredentials(source, "source-token", "source-key", "https://restored.example/v1");
+    const { id } = await source.bridge.createBackup({ destination: "utools" });
+    const metadata = source.documents.get(id!)!;
+    const attachmentId = String(metadata.attachmentId);
+    const payload = JSON.parse(gunzipSync(source.attachments.get(attachmentId)!).toString("utf8"));
+    expect(payload.localState.preferences).not.toHaveProperty("githubAuth");
+    expect(payload.localState.preferences.ai).not.toHaveProperty("apiKey");
+
+    payload.localState.preferences = JSON.parse(readFileSync(sourceStatePath, "utf8")).preferences;
+    const target = fixture();
+    const targetStatePath = writeCredentials(target, "target-token", "target-key", "https://local.example/v1");
+    const preferences = target.bridge.loadAiPreferences();
+    writeFileSync(target.files.path, gzipSync(JSON.stringify(payload)));
+    await target.bridge.prepareBackup({ source: "local" });
+    const { recoveryPath } = await target.bridge.restoreBackup({ ...restoreOptions, projects: false });
+    expect(target.bridge.loadAiPreferences()).toEqual(preferences);
+    expect(JSON.parse(readFileSync(targetStatePath, "utf8")).preferences.githubAuth.personalAccessToken).toBe("target-token");
+    const recovery = readBackupPayload(recoveryPath);
+    expect(recovery.localState.preferences).not.toHaveProperty("githubAuth");
+    expect(recovery.localState.preferences.ai).not.toHaveProperty("apiKey");
   });
 
   it("restores only the selected category and merges matching projects instead of skipping them", async () => {

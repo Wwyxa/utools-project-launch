@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { createContext, runInContext } from "node:vm";
+import { join } from "node:path";
+import { loadPreload } from "../scripts/helpers/load-preload.mjs";
 import type { ProjectBridge } from "../src/types";
 
 type Platform = "darwin" | "linux" | "win32";
@@ -193,8 +193,7 @@ const loadPreloadBridge = (platform: Platform, fixture: PreloadFixture) => {
     clearTimeout,
     window: sandboxWindow,
   };
-  createContext(sandbox);
-  runInContext(readFileSync(resolve("public/preload.js"), "utf8"), sandbox);
+  loadPreload(sandbox);
   if (!sandboxWindow.projectBridge) throw new Error("The real preload did not register projectBridge.");
   return { bridge: sandboxWindow.projectBridge, spawn, execFile, execFileSync, bridgeEvents, bridgeEventTypes, runtimeRecordErrors };
 };

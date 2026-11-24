@@ -1,3 +1,12 @@
+const { crypto } = require("./foundation.js");
+const {
+  mutateStoredProject,
+  pathExists,
+  readPersistedProject,
+  readProjects,
+  writeStoredProject,
+} = require("./projects.js");
+
 function agentToolRequiredString(params, key, label) {
   const value = typeof params?.[key] === "string" ? params[key].trim() : "";
   if (!value) {
@@ -486,4 +495,4 @@ function registerAgentTools() {
   window.utools.registerTool("project_manager_upsert_script", upsertAgentProjectScript);
 }
 
-registerAgentTools();
+Object.assign(module.exports, { registerAgentTools });

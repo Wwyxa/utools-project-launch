@@ -10,18 +10,22 @@ import type { RuntimeRecord, RuntimeRecordLog, ProjectLaunchServiceLogRetentionP
 const directories: string[] = [];
 function openRecords(directory = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-records-")), recordFs = fs) {
   if (!directories.includes(directory)) directories.push(directory);
-  const api = runInNewContext(fs.readFileSync("public/preload/runtime-records.js", "utf8") + `
-    ({ beginRuntimeRecord, appendRuntimeRecordEvent, listRuntimeRecords, readRuntimeRecordLogPage,
-      clearRuntimeRecords, updateRuntimeRecordRetention, getRuntimeRecordRetention,
-      saveRuntimeAutomationState, loadRuntimeAutomationState, saveRuntimeAutomationExecution })`, {
-    fs: recordFs, path, crypto, process, Buffer, console, setTimeout, clearTimeout,
+  const foundation = {
+    fs: recordFs, path, crypto,
     pluginLocalDataDirectory: () => directory,
     writeJsonFileAtomic: (target: string, value: unknown) => {
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target + ".tmp", JSON.stringify(value));
       fs.renameSync(target + ".tmp", target);
     },
-    localStateWriteError: (error: Error) => ({ ok: false, error: error.message }),
+  };
+  const localState = { localStateWriteError: (error: Error) => ({ ok: false, error: error.message }) };
+  const api = runInNewContext(fs.readFileSync("public/preload/runtime-records.js", "utf8") + `
+    ({ beginRuntimeRecord, appendRuntimeRecordEvent, listRuntimeRecords, readRuntimeRecordLogPage,
+      clearRuntimeRecords, updateRuntimeRecordRetention, getRuntimeRecordRetention,
+      saveRuntimeAutomationState, loadRuntimeAutomationState, saveRuntimeAutomationExecution })`, {
+    process, Buffer, console, setTimeout, clearTimeout, module: { exports: {} },
+    require: (name: string) => name === "./foundation.js" ? foundation : localState,
   }) as {
     beginRuntimeRecord(payload: { projectId: string; scriptId: string }): string;
     appendRuntimeRecordEvent(event: { runId: string; type: string; message?: string; code?: number }): void;

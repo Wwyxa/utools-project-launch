@@ -51,7 +51,7 @@ type LoadedGithubPr = {
 
 interface LoadGithubPrOptions {
   fetchImpl?: (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => Promise<MockResponse>;
-  resolveGithubTokenImpl?: () => Promise<{ token: string; source: string } | null>;
+  resolveGithubTokenImpl?: () => { token: string; source: string } | null;
   gitCommands?: (args: string[]) => { ok: boolean; stdout: string; stderr?: string } | undefined;
 }
 
@@ -65,14 +65,15 @@ const loadGithubPr = (options: LoadGithubPrOptions = {}) => {
   });
   const findGitRootAsyncResult = vi.fn(async () => ({ ok: true, repositoryPath: '/repo' }));
 
-  const context = createContext({
-    fetch: fetchMock,
-    AbortController,
-    setTimeout,
-    clearTimeout,
-    Date,
-    resolveGithubToken: options.resolveGithubTokenImpl ?? (async () => ({ token: 'ghp_testtoken', source: 'manual' })),
+  const auth = {
+    fetchGithubApi: (url: string, init: { method?: string; body?: string; headers?: Record<string, string> }, token?: string) => fetchMock(url, {
+      ...init,
+      headers: { ...init.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    }),
+    resolveGithubToken: options.resolveGithubTokenImpl ?? (() => ({ token: 'ghp_testtoken', source: 'manual' })),
     markGithubTokenRejected,
+  };
+  const git = {
     findGitRootAsyncResult,
     runGitAsyncResult,
     createGitReadFailure: (operation: string, result: { stderr?: string; status?: number }, fallback: string) => ({
@@ -84,8 +85,19 @@ const loadGithubPr = (options: LoadGithubPrOptions = {}) => {
       diff.length <= maxLength
         ? { diff, truncated: false }
         : { diff: `${diff.slice(0, maxLength)}\n[截断]`, truncated: true },
-    gitCommitRecordSeparator: '\x1e',
-    gitCommitFieldSeparator: '\x1f',
+  };
+  const dependencies: Record<string, unknown> = {
+    './foundation.js': { gitCommitFieldSeparator: '\x1f', gitCommitRecordSeparator: '\x1e' },
+    './git.js': git,
+    './github-auth.js': auth,
+  };
+  const context = createContext({
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    Date,
+    module: { exports: {} },
+    require: (name: string) => dependencies[name],
   });
   runInContext(readFileSync('public/preload/github-pr.js', 'utf8'), context);
   const load = (name: string) => runInContext(name, context);

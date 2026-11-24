@@ -4,13 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import vm from "node:vm";
+import { loadPreload } from "./helpers/load-preload.mjs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const preloadSource = fs.readFileSync(path.join(repoRoot, "public", "preload.js"), "utf8");
 const reportArguments = process.argv.slice(2);
 if (
   reportArguments.length > 0 &&
@@ -410,7 +409,7 @@ function createMeasuredBridge() {
     },
   };
   sandbox.globalThis = sandbox;
-  vm.runInNewContext(preloadSource, sandbox, { filename: "public/preload.js" });
+  loadPreload(sandbox);
 
   const bridge = new Proxy(sandbox.window.projectBridge, {
     get(target, property) {

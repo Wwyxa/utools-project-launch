@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import { loadPreload } from "./helpers/load-preload.mjs";
 import { createPinia, setActivePinia } from "pinia";
 import { createServer } from "vite";
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const preloadSource = fs.readFileSync(path.join(repoRoot, "public", "preload.js"), "utf8");
 const childProcess = require("node:child_process");
 const spawnedChildren = [];
 const dispatchedEvents = [];
@@ -92,7 +90,7 @@ const sandbox = {
   },
 };
 sandbox.globalThis = sandbox;
-vm.runInNewContext(preloadSource, sandbox, { filename: "public/preload.js" });
+loadPreload(sandbox);
 
 const bridge = sandbox.window.projectBridge;
 const basePayload = {

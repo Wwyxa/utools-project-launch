@@ -1,3 +1,35 @@
+const {
+  clearGitActivityCaches,
+  fs,
+  path,
+  pluginLocalDataDirectory,
+  pluginTempDirectory,
+  pluginV8Capabilities,
+  projectDocPrefix,
+  shell,
+  storageKey,
+} = require("./foundation.js");
+const { clearGitAvatarCache, gitAvatarCacheDirectory } = require("./git-avatar-cache.js");
+const {
+  defaultLocalState,
+  privateProjectsDirectory,
+  readLocalPrivateProjects,
+  updateLocalState,
+} = require("./local-state.js");
+const {
+  abandonMigration,
+  guardProjectLaunchServiceForMigration,
+  legacyPluginDataDirectory,
+  migrationPreferenceKeys,
+  migrationProgressSnapshot,
+  readLegacyDbStorageValue,
+  readLegacyStoredProjects,
+  readMigrationLedger,
+} = require("./migration.js");
+const { readProjectLaunchServiceStatus } = require("./project-launch-service.js");
+const { readProjectDocs } = require("./projects.js");
+const { clearRuntimeRecords } = require("./runtime-records.js");
+
 // Data tools for the settings page: storage overview, cleanup plan and
 // cleanup execution. Cleanup results are always per-item; a partial failure
 // must never be presented as an overall success. No environment variable
@@ -543,3 +575,12 @@ function openPluginLocalDataDirectory() {
 function openLegacyDataDirectory() {
   return shell.openPath(legacyPluginDataDirectory());
 }
+
+Object.assign(module.exports, {
+  buildCleanupPlan,
+  collectStorageOverview,
+  executeCleanup,
+  openLegacyDataDirectory,
+  openPluginLocalDataDirectory,
+  projectLaunchServiceIsRunning,
+});

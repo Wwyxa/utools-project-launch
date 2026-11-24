@@ -225,9 +225,12 @@ try {
     path.join(applicationDirectory, "hidden.desktop"),
     "[Desktop Entry]\nType=Application\nHidden=true\nName=Hidden\n",
   );
+  const windowsScript = fs.readFileSync(path.join(repoRoot, "public", "preload", "open-with-windows.ps1"));
   for (const platform of ["win32", "darwin", "linux"]) {
     const calls = [];
-    const applicationId = platform === "linux" ? desktopPath : macApplication;
+    const applicationId = platform === "win32"
+      ? "-FilePath:App '入口' & %APPDATA%"
+      : platform === "linux" ? desktopPath : macApplication;
     const application = { id: applicationId, name: "Test Editor", iconPath: applicationId };
     const sandbox = createPreloadSandbox({
       child_process: {
@@ -235,8 +238,10 @@ try {
         execFile(executable, args, options, callback) {
           calls.push({ executable, args: Array.from(args), options });
           let output = "";
-          if (executable === "powershell.exe") output = JSON.stringify([application, application]);
-          else if (executable === "/usr/bin/osascript") output = JSON.stringify([application, application]);
+          if (executable === "powershell.exe") {
+            assert.deepEqual(fs.readFileSync(args[4]), windowsScript, "PowerShell must receive the bundled script on disk");
+            output = JSON.stringify([application, application]);
+          } else if (executable === "/usr/bin/osascript") output = JSON.stringify([application, application]);
           else if (args[0] === "info") output = "  standard::content-type: text/plain\n";
           else if (args[0] === "mime")
             output =
@@ -269,19 +274,18 @@ try {
     const launch = calls.at(-1);
     assert.equal(launch.options.shell, undefined);
     if (platform === "win32") {
-      assert.equal(launch.executable, "powershell.exe");
-      assert.equal(launch.args.includes("-File"), false, "PowerShell cannot read scripts inside an ASAR archive");
-      const command = Buffer.from(launch.args[launch.args.indexOf("-EncodedCommand") + 1], "base64").toString(
-        "utf16le",
-      );
-      assert.ok(
-        command.includes("public static class FileApplications"),
-        "The script must be read by preload and passed inline",
-      );
-      assert.ok(
-        command.endsWith(`} '${openWithPath.replace(/'/g, "''")}' '${applicationId.replace(/'/g, "''")}'`),
-        "Paths must be passed as escaped PowerShell literals",
-      );
+      const [listing] = calls;
+      for (const { executable, args, options } of [listing, launch]) {
+        assert.equal(executable, "powershell.exe");
+        assert.equal(options.shell, undefined);
+        const scriptPath = args[4];
+        assert.equal(path.basename(scriptPath), "open-with-windows.ps1");
+        assert.deepEqual(args, [
+          "-NoProfile", "-NonInteractive", "-STA", "-File", scriptPath, "-FilePath", openWithPath,
+          ...(args === launch.args ? [`-ApplicationId:${applicationId}`] : []),
+        ]);
+        assert.equal(fs.existsSync(path.dirname(scriptPath)), false, "The temporary script directory must be removed");
+      }
     } else {
       assert.deepEqual(
         launch.args,
@@ -293,13 +297,13 @@ try {
     }
   }
 
-  let retryCalls = 0;
+  const retryScripts = [];
   const retrySandbox = createPreloadSandbox({
     child_process: {
       ...childProcess,
       execFile(executable, args, options, callback) {
-        retryCalls += 1;
-        callback(retryCalls === 1 ? new Error("temporary lookup failure") : null, "[]");
+        retryScripts.push(args[4]);
+        callback(retryScripts.length === 1 ? new Error("temporary lookup failure") : null, "[]");
       },
     },
   });
@@ -307,8 +311,9 @@ try {
   const retryLookup = () =>
     retrySandbox.window.projectBridge.listProjectFileApplications(projectRoot, openWithRelativePath);
   await assert.rejects(retryLookup, /temporary lookup failure/);
+  assert.equal(fs.existsSync(path.dirname(retryScripts[0])), false, "Failed queries must clean up the script");
   await retryLookup();
-  assert.equal(retryCalls, 2, "Failed queries must not be cached");
+  assert.equal(retryScripts.length, 2, "Failed queries must not be cached");
 } finally {
   fs.rmSync(fixtureRoot, { recursive: true, force: true });
 }

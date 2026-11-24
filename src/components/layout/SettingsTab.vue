@@ -29,7 +29,6 @@ import {
   Trash2,
   WandSparkles,
   ChevronDown,
-  CheckCircle2,
   KeyRound,
 } from "lucide-vue-next";
 import { useStore } from "../../store/useStore";
@@ -57,6 +56,7 @@ import type {
   DefaultTerminalKind,
   EnvironmentToolKey,
   ExternalApplication,
+  GithubAuthOperationResult,
   IconPackId,
   IconPackUpdateResult,
   ProjectLaunchServiceLogRetentionPolicy,
@@ -132,9 +132,10 @@ const externalApplicationFeedback = ref("");
 const projectLaunchServiceDisableWarningOpen = ref(false);
 const projectLaunchServiceUpdateChecking = ref(false);
 const projectLaunchServiceDownloading = ref(false);
-const projectLaunchServiceRechecking = ref(false);
+const projectLaunchServiceInstallAction = ref<"verify" | "trust" | null>(null);
 const projectLaunchServiceToggling = ref(false);
 const projectLaunchServiceUpdateDialogOpen = ref(false);
+const projectLaunchServiceTrustDialogOpen = ref(false);
 const projectLaunchServiceSwitchOn = ref(store.projectLaunchServicePreferences.enabled);
 const logRetentionDraft = ref<ProjectLaunchServiceLogRetentionPolicy | null>(null);
 const logRetentionSaving = ref(false);
@@ -368,8 +369,11 @@ const projectLaunchServiceBusy = computed(
     projectLaunchServiceStatus.value?.state === "starting" ||
     projectLaunchServiceUpdateChecking.value ||
     projectLaunchServiceDownloading.value ||
-    projectLaunchServiceRechecking.value ||
+    projectLaunchServiceInstallAction.value !== null ||
     projectLaunchServiceToggling.value,
+);
+const projectLaunchServiceManualTrustAllowed = computed(
+  () => Boolean(projectLaunchServiceStatus.value?.expectedAssetName && !projectLaunchServiceStatus.value?.running),
 );
 const projectLaunchServiceStatusLabel = computed(() => {
   const state = projectLaunchServiceStatus.value?.state;
@@ -627,18 +631,27 @@ const confirmProjectLaunchServiceUpdate = async () => {
   await handleDownloadProjectLaunchService();
 };
 
-const handleRecheckProjectLaunchService = async () => {
+const checkProjectLaunchServiceInstall = async (action: "verify" | "trust") => {
   if (projectLaunchServiceBusy.value) return;
-  projectLaunchServiceRechecking.value = true;
-  showActionStatus({ state: "loading", message: t.value.settings.projectLaunchServiceRechecking });
+  projectLaunchServiceInstallAction.value = action;
+  showActionStatus({
+    state: "loading",
+    message: action === "trust"
+      ? t.value.settings.projectLaunchServiceTrusting
+      : t.value.settings.projectLaunchServiceRechecking,
+  });
   try {
     await waitForVisualFeedback();
-    const status = await store.refreshProjectLaunchServiceStatus(true);
+    const status = action === "trust"
+      ? await store.trustProjectLaunchServiceInstall({ confirmed: true })
+      : await store.verifyProjectLaunchServiceInstall();
     await refreshLogRetention();
     const verified = status.installed && (status.state === "installed" || status.state === "healthy");
     showActionStatus({
       state: verified ? "success" : "error",
-      message: `${t.value.settings.projectLaunchServiceRecheck}: ${status.message || projectLaunchServiceStatusLabel.value}`,
+      message: verified && action === "trust"
+        ? t.value.settings.projectLaunchServiceTrustSuccess
+        : status.message || projectLaunchServiceStatusLabel.value,
     });
   } catch (error) {
     showActionStatus({
@@ -646,8 +659,13 @@ const handleRecheckProjectLaunchService = async () => {
       message: error instanceof Error ? error.message : t.value.common.error,
     });
   } finally {
-    projectLaunchServiceRechecking.value = false;
+    projectLaunchServiceInstallAction.value = null;
   }
+};
+
+const confirmProjectLaunchServiceTrust = async () => {
+  projectLaunchServiceTrustDialogOpen.value = false;
+  if (projectLaunchServiceManualTrustAllowed.value) await checkProjectLaunchServiceInstall("trust");
 };
 
 const handleCheckProjectLaunchServiceUpdate = async () => {
@@ -990,134 +1008,30 @@ const aiTestTitle = computed(() => {
   return store.aiModelTestMessage;
 });
 
+const clearAiApiKey = () => {
+  const cleared = store.clearAiApiKey();
+  showActionStatus({
+    state: cleared ? "success" : "error",
+    message: cleared ? "已清除本机保存的 AI API 密钥。" : store.localStateWriteError || "无法清除本机 AI API 密钥。",
+  });
+};
+
 const githubTokenDraft = ref("");
 const githubAuthBusy = ref(false);
-const githubAuthFeedback = ref("");
-const githubAuthFeedbackTone = ref<"success" | "error">("success");
-
-const githubManualTokenConfigured = computed(() => Boolean(store.githubAuthPreferences.personalAccessToken));
-
-const githubStatusConnected = computed(() =>
-  Boolean(store.githubAuthStatus?.configured && store.githubAuthStatus.verified),
-);
+const githubImportDisclosureOpen = ref(false);
+const githubAuthFeedback = ref<GithubAuthOperationResult | null>(null);
 
 const githubStatusChecking = computed(() => store.githubAuthStatusLoading && !store.githubAuthStatus);
-
 const githubOverallBadgeClass = computed(() => {
-  if (githubStatusChecking.value) return "border-border-subtle bg-surface-variant text-on-surface-variant";
-  if (githubStatusConnected.value) return "border-status-running/30 bg-status-running/10 text-status-running";
+  if (store.githubAuthStatus?.verified) return "border-status-running/30 bg-status-running/10 text-status-running";
   if (store.githubAuthStatus?.configured) return "border-status-warning/30 bg-status-warning/10 text-status-warning";
   return "border-border-subtle bg-surface-variant text-on-surface-variant";
 });
-
 const githubOverallBadgeLabel = computed(() => {
   if (githubStatusChecking.value) return "检测中";
-  if (githubStatusConnected.value) return "已连接";
-  return store.githubAuthStatus?.configured ? "凭证异常" : "未配置";
-});
-
-// Two parallel credential methods, either one suffices. Each card derives its
-// own state from the shared status snapshot: gh = GitHub CLI auto-discovery,
-// pat = the manually pasted token. `source` names the active one.
-type GithubGhCardState = "active" | "standby" | "invalid" | "missing" | "not-installed";
-
-const githubGhCardState = computed<GithubGhCardState>(() => {
-  const status = store.githubAuthStatus;
-  const cli = status?.gh;
-  if (!cli?.installed) return "not-installed";
-  if (!cli.credentialFound) return "missing";
-  if (status?.source === "gh") return status.verified ? "active" : "invalid";
-  return "standby";
-});
-
-const githubGhBadgeLabel = computed(
-  () =>
-    ({
-      active: "已接入",
-      standby: "已接入",
-      invalid: "凭证异常",
-      missing: "待登录",
-      "not-installed": "未安装",
-    })[githubGhCardState.value],
-);
-
-const githubGhBadgeClass = computed(() => {
-  const state = githubGhCardState.value;
-  if (state === "active" || state === "standby") {
-    return "border-status-running/30 bg-status-running/10 text-status-running";
-  }
-  if (state === "invalid" || state === "missing") {
-    return "border-status-warning/30 bg-status-warning/10 text-status-warning";
-  }
-  return "border-border-subtle bg-surface-variant text-on-surface-variant";
-});
-
-const githubGhHeading = computed(() => {
-  const status = store.githubAuthStatus;
-  const version = status?.gh.version ? `（v${status.gh.version}）` : "";
-  switch (githubGhCardState.value) {
-    case "active":
-      return `已通过 gh${version}登录：${status?.login ?? ""}`;
-    case "standby":
-      return "已检测到 gh 登录凭证";
-    case "invalid":
-      return "gh 凭证未通过验证";
-    case "missing":
-      return `已安装${version}，未检测到登录凭证`;
-    default:
-      return "未安装 GitHub CLI";
-  }
-});
-
-const githubGhDescription = computed(() => {
-  const status = store.githubAuthStatus;
-  switch (githubGhCardState.value) {
-    case "active":
-      return "";
-    case "standby":
-      return "当前优先使用手动令牌，清除手动令牌后自动切换为 gh 凭证。";
-    case "invalid":
-      return `${status?.error ?? "GitHub 拒绝了该凭证"}。重新执行以下命令登录后，点击右上角刷新：`;
-    case "missing":
-      return "在终端执行以下命令登录，完成后点击右上角刷新重新检测：";
-    default:
-      return "安装后执行以下命令登录即可自动接入；也可跳过安装，直接使用手动令牌：";
-  }
-});
-
-const githubGhShowLoginCommand = computed(
-  () => githubGhCardState.value !== "active" && githubGhCardState.value !== "standby",
-);
-
-type GithubPatCardState = "active" | "stale" | "empty";
-
-const githubPatCardState = computed<GithubPatCardState>(() => {
-  if (!githubManualTokenConfigured.value) return "empty";
-  if (store.githubAuthStatus?.source !== "manual") return "stale";
-  return store.githubAuthStatus.verified ? "active" : "stale";
-});
-
-const githubPatBadgeLabel = computed(
-  () => ({ active: "使用中", stale: "已失效", empty: "未配置" })[githubPatCardState.value],
-);
-
-const githubPatBadgeClass = computed(() => {
-  if (githubPatCardState.value === "active") {
-    return "border-status-running/30 bg-status-running/10 text-status-running";
-  }
-  if (githubPatCardState.value === "stale") {
-    return "border-status-warning/30 bg-status-warning/10 text-status-warning";
-  }
-  return "border-border-subtle bg-surface-variant text-on-surface-variant";
-});
-
-const githubPatNotice = computed(() => {
-  if (githubPatCardState.value !== "stale") return "";
-  const status = store.githubAuthStatus;
-  if (status?.source === "gh") {
-    return "手动令牌格式无效或被 GitHub 拒绝，当前已自动改用 gh 凭证。可重新粘贴或清除。";
-  }
-  return `手动令牌未通过验证：${status?.error ?? "GitHub 拒绝了该令牌"}。可重新粘贴并保存。`;
+  if (store.githubAuthStatus?.verified) return "已连接";
+  if (store.githubAuthStatus?.error) return store.githubAuthStatus.configured ? "凭证异常" : "检测失败";
+  return store.githubAuthStatus?.configured ? "待验证" : "未配置";
 });
 
 const openGithubTokenCreation = () => {
@@ -1126,42 +1040,24 @@ const openGithubTokenCreation = () => {
   );
 };
 
-const saveGithubToken = async () => {
-  const token = githubTokenDraft.value.trim();
-  if (!token) {
-    githubAuthFeedback.value = "请先粘贴 GitHub 令牌。";
-    githubAuthFeedbackTone.value = "error";
-    return;
-  }
+const updateGithubCredential = async (update: () => Promise<GithubAuthOperationResult>) => {
+  if (githubAuthBusy.value) return;
   githubAuthBusy.value = true;
+  githubAuthFeedback.value = null;
   try {
-    const result = await store.verifyGithubAuthToken(token);
-    if (result.ok) {
-      store.setGithubAuthPreferences({ personalAccessToken: token });
-      githubTokenDraft.value = "";
-      githubAuthFeedback.value = result.message;
-      githubAuthFeedbackTone.value = "success";
-      await store.refreshGithubAuthStatus();
-    } else {
-      githubAuthFeedback.value = result.message;
-      githubAuthFeedbackTone.value = "error";
-    }
+    const result = await update();
+    githubAuthFeedback.value = result;
+    if (result.ok) githubTokenDraft.value = "";
   } finally {
     githubAuthBusy.value = false;
   }
 };
 
-const clearGithubToken = async () => {
-  store.setGithubAuthPreferences({ personalAccessToken: "" });
-  githubTokenDraft.value = "";
-  githubAuthFeedback.value = "已清除手动令牌。";
-  githubAuthFeedbackTone.value = "success";
-  githubAuthBusy.value = true;
-  try {
-    await store.refreshGithubAuthStatus();
-  } finally {
-    githubAuthBusy.value = false;
-  }
+const saveGithubToken = () => updateGithubCredential(() => store.saveGithubManualToken(githubTokenDraft.value));
+const clearGithubToken = () => updateGithubCredential(() => store.clearGithubAuthCredential());
+const confirmGithubImport = () => {
+  githubImportDisclosureOpen.value = false;
+  void updateGithubCredential(() => store.importGithubCliCredential());
 };
 
 let initializationFrame = 0;
@@ -1564,9 +1460,25 @@ watch(
                       @input="store.setAiPreferences({ apiKey: ($event.target as HTMLInputElement).value })"
                       type="password"
                       :placeholder="t.settings.aiApiKeyPlaceholder"
+                      autocomplete="off"
                       class="ui-field mt-1 w-full normal-case"
                     />
                   </label>
+                </div>
+                <div v-if="aiUsesThirdParty || store.aiPreferences.apiKey" class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <p class="text-xs leading-5 text-on-surface-variant">
+                    密钥保存在插件本地数据目录的 <code>local-state.v1.json</code>。
+                  </p>
+                  <button
+                    v-if="store.aiPreferences.apiKey"
+                    type="button"
+                    :class="serviceActionButtonClass('danger', 'field')"
+                    :disabled="store.aiModelTesting || store.aiModelRefreshing"
+                    @click="clearAiApiKey"
+                  >
+                    <Trash2 :size="13" />
+                    清除密钥
+                  </button>
                 </div>
 
                 <div class="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
@@ -1741,155 +1653,108 @@ watch(
               <div class="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
                 <Github :size="15" class="shrink-0 text-primary" />
                 <h3 class="text-sm font-semibold text-on-surface">{{ t.settings.github }}</h3>
-                <span class="col-span-2 text-xs leading-5 text-on-surface-variant">
-                  用于提交树作者头像获取与 PR 创建；两种方式任选其一，凭证仅保存在本机。
-                </span>
+                <p class="col-span-2 text-xs leading-5 text-on-surface-variant">
+                  令牌用于提交头像和 PR，仅发送给 <code>api.github.com</code>，保存在本机的 <code>local-state.v1.json</code>。
+                </p>
               </div>
               <div class="flex shrink-0 items-center gap-1.5">
-                <span :class="cn('ui-status-pill', githubOverallBadgeClass)">
-                  {{ githubOverallBadgeLabel }}
-                </span>
+                <span :class="cn('ui-status-pill', githubOverallBadgeClass)">{{ githubOverallBadgeLabel }}</span>
                 <button
                   type="button"
                   class="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm"
                   :title="t.common.refresh"
                   :aria-label="t.common.refresh"
-                  :disabled="store.githubAuthStatusLoading"
+                  :disabled="githubAuthBusy || store.githubAuthStatusLoading"
                   @click="store.refreshGithubAuthStatus()"
                 >
                   <RefreshCw :size="13" :class="store.githubAuthStatusLoading ? 'animate-spin' : ''" />
                 </button>
               </div>
             </div>
-            <div class="grid min-w-0 gap-3 lg:grid-cols-2">
-              <div class="min-w-0 rounded-lg border border-border-subtle bg-surface px-3 py-2.5 text-xs leading-5">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex min-w-0 items-center gap-1.5 font-bold text-on-surface">
-                    <SquareTerminal :size="14" class="shrink-0 text-primary" />
-                    GitHub CLI
-                    <span class="font-normal text-on-surface-variant">免粘贴，推荐</span>
-                  </div>
-                  <span :class="cn('ui-status-pill shrink-0', githubGhBadgeClass)">
-                    {{ githubGhBadgeLabel }}
-                  </span>
+            <div
+              v-if="store.githubAuthStatus?.configured || store.githubAuthStatus?.error"
+              class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs leading-5"
+              role="status"
+            >
+              <div class="min-w-0">
+                <div v-if="store.githubAuthStatus.source" class="flex flex-wrap items-center gap-1.5 font-semibold text-on-surface">
+                  <img
+                    v-if="store.githubAuthStatus.avatarUrl"
+                    :src="store.githubAuthStatus.avatarUrl"
+                    alt=""
+                    class="h-4 w-4 shrink-0 rounded-full"
+                  />
+                  <span>{{ store.githubAuthStatus.source === 'gh' ? '从 gh 导入' : '手动令牌' }}</span>
+                  <span v-if="store.githubAuthStatus.login" class="break-all">· {{ store.githubAuthStatus.login }}</span>
                 </div>
-                <div class="mt-1.5 text-on-surface-variant">
-                  <div class="flex items-center gap-1.5 font-bold text-on-surface">
-                    <img
-                      v-if="githubGhCardState === 'active' && store.githubAuthStatus?.avatarUrl"
-                      :src="store.githubAuthStatus.avatarUrl"
-                      alt=""
-                      class="h-4 w-4 shrink-0 rounded-full"
-                    />
-                    <CheckCircle2
-                      v-if="githubGhCardState === 'active'"
-                      :size="13"
-                      class="shrink-0 text-status-running"
-                    />
-                    <span class="truncate">{{ githubGhHeading }}</span>
-                  </div>
-                  <div v-if="githubGhDescription" class="mt-0.5 break-words">
-                    {{ githubGhDescription }}
-                    <code v-if="githubGhShowLoginCommand" class="rounded bg-surface-variant px-1 py-px text-[10px]"
-                      >gh auth login</code
-                    >
-                  </div>
-                </div>
+                <p v-if="store.githubAuthStatus.error" class="break-words text-status-warning">{{ store.githubAuthStatus.error }}</p>
               </div>
-
-              <div class="min-w-0 rounded-lg border border-border-subtle bg-surface px-3 py-2.5 text-xs leading-5">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex min-w-0 items-center gap-1.5 font-bold text-on-surface">
-                    <KeyRound :size="14" class="shrink-0 text-primary" />
-                    手动令牌
-                    <span class="font-normal text-on-surface-variant">Personal Access Token</span>
-                  </div>
-                  <span :class="cn('ui-status-pill shrink-0', githubPatBadgeClass)">
-                    {{ githubPatBadgeLabel }}
-                  </span>
+              <button
+                v-if="store.githubAuthStatus.configured"
+                type="button"
+                :class="serviceActionButtonClass('danger', 'field')"
+                :disabled="githubAuthBusy"
+                @click="clearGithubToken"
+              >
+                <Trash2 :size="13" />
+                清除本机凭证
+              </button>
+            </div>
+            <div class="grid min-w-0 gap-3 lg:grid-cols-2" :aria-busy="githubAuthBusy">
+              <div class="min-w-0 space-y-2 rounded-lg border border-border-subtle bg-surface px-3 py-2.5 text-xs leading-5">
+                <h4 class="flex items-center gap-1.5 font-bold text-on-surface">
+                  <SquareTerminal :size="14" class="shrink-0 text-primary" />
+                  GitHub CLI
+                </h4>
+                <p class="text-on-surface-variant">
+                  请先用 <code>gh auth login</code> 登录 GitHub。
+                </p>
+                <button
+                  type="button"
+                  :class="serviceActionButtonClass('primary', 'field')"
+                  :disabled="githubAuthBusy"
+                  @click="githubImportDisclosureOpen = true"
+                >
+                  <Download :size="13" />
+                  从 gh 导入
+                </button>
+              </div>
+              <div class="min-w-0 space-y-2 rounded-lg border border-border-subtle bg-surface px-3 py-2.5 text-xs leading-5">
+                <label for="github-manual-pat" class="flex items-center gap-1.5 font-bold text-on-surface">
+                  <KeyRound :size="14" class="shrink-0 text-primary" />
+                  手动令牌（PAT）
+                </label>
+                <input
+                  id="github-manual-pat"
+                  v-model="githubTokenDraft"
+                  type="password"
+                  autocomplete="off"
+                  placeholder="粘贴 GitHub Personal Access Token"
+                  class="ui-field w-full"
+                  :disabled="githubAuthBusy"
+                  @keydown.enter.prevent="githubTokenDraft.trim() && saveGithubToken()"
+                />
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    :class="serviceActionButtonClass('primary', 'field')"
+                    :disabled="githubAuthBusy || !githubTokenDraft.trim()"
+                    @click="saveGithubToken"
+                  >
+                    <ShieldCheck :size="13" />
+                    验证并保存
+                  </button>
+                  <button type="button" class="text-primary underline underline-offset-2" @click="openGithubTokenCreation">
+                    前往 GitHub 创建令牌
+                  </button>
                 </div>
-                <div class="mt-1.5 text-on-surface-variant">
-                  <template v-if="githubPatCardState === 'active'">
-                    <div class="flex items-center justify-between gap-2">
-                      <div class="flex min-w-0 items-center gap-1.5 font-bold text-status-running">
-                        <img
-                          v-if="store.githubAuthStatus?.avatarUrl"
-                          :src="store.githubAuthStatus.avatarUrl"
-                          alt=""
-                          class="h-4 w-4 shrink-0 rounded-full"
-                        />
-                        <CheckCircle2 :size="13" class="shrink-0" />
-                        <span class="truncate">已验证：{{ store.githubAuthStatus?.login }}</span>
-                      </div>
-                      <button
-                        type="button"
-                        :class="serviceActionButtonClass('danger', 'field')"
-                        :disabled="githubAuthBusy"
-                        @click="clearGithubToken"
-                      >
-                        <Trash2 :size="13" />
-                        清除
-                      </button>
-                    </div>
-                    <div class="mt-0.5 break-words">令牌仅保存在本机；连接后 GitHub API 额度为 5000 次/小时。</div>
-                  </template>
-                  <template v-else>
-                    <div v-if="githubPatNotice" class="break-words text-status-warning">{{ githubPatNotice }}</div>
-                    <label class="mt-1 block font-semibold uppercase text-on-surface-variant">
-                      令牌（ghp_… / github_pat_…）
-                      <input
-                        v-model="githubTokenDraft"
-                        type="password"
-                        placeholder="粘贴 GitHub Personal Access Token"
-                        class="ui-field mt-1 w-full normal-case"
-                      />
-                    </label>
-                    <div class="mt-2 flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        :class="serviceActionButtonClass('primary', 'field')"
-                        :disabled="githubAuthBusy || !githubTokenDraft.trim()"
-                        :aria-busy="githubAuthBusy"
-                        @click="saveGithubToken"
-                      >
-                        <ShieldCheck :size="13" />
-                        {{ githubAuthBusy ? "验证中" : "验证并保存" }}
-                      </button>
-                      <button
-                        v-if="githubManualTokenConfigured"
-                        type="button"
-                        :class="serviceActionButtonClass('danger', 'field')"
-                        :disabled="githubAuthBusy"
-                        @click="clearGithubToken"
-                      >
-                        <Trash2 :size="13" />
-                        清除
-                      </button>
-                    </div>
-                    <div
-                      v-if="githubAuthFeedback"
-                      class="mt-1.5 break-words"
-                      :class="githubAuthFeedbackTone === 'success' ? 'text-status-running' : 'text-status-error'"
-                      role="status"
-                    >
-                      {{ githubAuthFeedback }}
-                    </div>
-                    <div class="mt-1.5 break-words">
-                      头像获取无需权限；创建 PR 请勾选 repo 权限。
-                      <button
-                        type="button"
-                        class="text-primary underline underline-offset-2"
-                        @click="openGithubTokenCreation"
-                      >
-                        前往 GitHub 创建令牌
-                      </button>
-                    </div>
-                  </template>
-                </div>
+                <p class="text-on-surface-variant">经典令牌创建 PR 需 repo 权限。使用细粒度令牌时，请为目标仓库授予所需权限。</p>
               </div>
             </div>
-            <p class="mt-3 text-xs leading-5 text-on-surface-variant">
-              未配置时匿名访问（60 次/小时），仅获取头像可用；创建 PR 需先配置凭证。
+            <p v-if="githubAuthBusy || githubAuthFeedback" class="mt-2 text-xs leading-5" role="status" :class="
+              githubAuthBusy ? 'text-on-surface-variant' : githubAuthFeedback?.ok ? 'text-status-running' : 'text-status-error'
+            ">
+              {{ githubAuthBusy ? '正在处理 GitHub 凭证…' : githubAuthFeedback?.message }}
             </p>
           </section>
 
@@ -2115,6 +1980,9 @@ watch(
               </dl>
 
               <div class="flex min-w-0 flex-wrap content-start gap-1.5">
+                <p class="mb-1 basis-full text-xs leading-5 text-on-surface-variant">
+                  {{ t.settings.projectLaunchServiceExecutableNotice }}
+                </p>
                 <button
                   v-if="
                     projectLaunchServiceStatus &&
@@ -2152,16 +2020,31 @@ watch(
                 <button
                   type="button"
                   :class="serviceActionButtonClass()"
-                  :disabled="projectLaunchServiceBusy"
-                  :aria-busy="projectLaunchServiceRechecking"
-                  @click="handleRecheckProjectLaunchService"
+                  :disabled="projectLaunchServiceBusy || !projectLaunchServiceStatus?.installed"
+                  :aria-busy="projectLaunchServiceInstallAction === 'verify'"
+                  @click="checkProjectLaunchServiceInstall('verify')"
                 >
-                  <RefreshCw v-if="projectLaunchServiceRechecking" :size="13" class="animate-spin" />
+                  <RefreshCw v-if="projectLaunchServiceInstallAction === 'verify'" :size="13" class="animate-spin" />
                   <ShieldCheck v-else :size="13" />
                   {{
-                    projectLaunchServiceRechecking
+                    projectLaunchServiceInstallAction === 'verify'
                       ? t.settings.projectLaunchServiceRechecking
                       : t.settings.projectLaunchServiceRecheck
+                  }}
+                </button>
+                <button
+                  type="button"
+                  :class="serviceActionButtonClass()"
+                  :disabled="projectLaunchServiceBusy || !projectLaunchServiceManualTrustAllowed"
+                  :aria-busy="projectLaunchServiceInstallAction === 'trust'"
+                  @click="projectLaunchServiceTrustDialogOpen = true"
+                >
+                  <RefreshCw v-if="projectLaunchServiceInstallAction === 'trust'" :size="13" class="animate-spin" />
+                  <ShieldCheck v-else :size="13" />
+                  {{
+                    projectLaunchServiceInstallAction === 'trust'
+                      ? t.settings.projectLaunchServiceTrusting
+                      : t.settings.projectLaunchServiceTrust
                   }}
                 </button>
                 <button
@@ -2191,8 +2074,7 @@ watch(
               role="status"
               aria-live="polite"
             >
-              <p class="font-semibold">{{ projectLaunchServiceStatusLabel }}</p>
-              <p v-if="projectLaunchServiceStatus?.message" class="mt-0.5 break-words text-on-surface-variant">
+              <p v-if="projectLaunchServiceStatus?.message" class="break-words text-on-surface-variant">
                 {{ projectLaunchServiceStatus.message }}
               </p>
               <p v-if="projectLaunchServiceStatus?.eventsTruncated" class="mt-1 text-status-warning">
@@ -2202,12 +2084,6 @@ watch(
                 {{ t.settings.projectLaunchServiceSchedulerLastError }}:
                 {{ projectLaunchServiceStatus.scheduler.lastError }}
               </p>
-            </div>
-            <div
-              v-if="store.projectLaunchServicePreferences.enabled"
-              class="mt-2 text-xs leading-5 text-status-warning"
-            >
-              {{ t.settings.projectLaunchServiceEnabledHint }}
             </div>
             <details class="group mt-3 border-t border-border-subtle pt-2.5">
               <summary class="cursor-pointer text-xs font-semibold text-on-surface-variant">
@@ -2705,6 +2581,18 @@ watch(
     </BaseModal>
 
     <ActionDialog
+      :open="githubImportDisclosureOpen"
+      tone="warning"
+      title="从 gh 导入 GitHub 凭证"
+      message="gh 将从系统凭据库或 hosts.yml 读取一次 GitHub 令牌，用于头像和 PR。通过 api.github.com 验证后，令牌会替换本机凭证，可在此页清除。"
+      detail="hosts.yml 可能位于 $GH_CONFIG_DIR/、$XDG_CONFIG_HOME/gh/、%APPDATA%\GitHub CLI\ 或 ~/.config/gh/。清除插件凭证后，gh 仍保持登录。"
+      primary-label="从 gh 导入"
+      :cancel-label="t.common.cancel"
+      @cancel="githubImportDisclosureOpen = false"
+      @primary="confirmGithubImport"
+    />
+
+    <ActionDialog
       :open="logRetentionClearOpen"
       tone="danger"
       icon="trash"
@@ -2727,6 +2615,19 @@ watch(
       :primary-label="t.common.close"
       @cancel="projectLaunchServiceDisableWarningOpen = false"
       @primary="projectLaunchServiceDisableWarningOpen = false"
+    />
+
+    <ActionDialog
+      :open="projectLaunchServiceTrustDialogOpen"
+      tone="warning"
+      :title="t.settings.projectLaunchServiceTrustTitle"
+      :message="t.settings.projectLaunchServiceTrustMessage"
+      :detail="projectLaunchServiceStatus?.executablePath"
+      :primary-label="t.settings.projectLaunchServiceTrust"
+      :primary-disabled="projectLaunchServiceBusy || !projectLaunchServiceManualTrustAllowed"
+      :cancel-label="t.common.cancel"
+      @cancel="projectLaunchServiceTrustDialogOpen = false"
+      @primary="confirmProjectLaunchServiceTrust"
     />
 
     <ActionDialog

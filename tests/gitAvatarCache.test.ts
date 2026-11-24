@@ -18,12 +18,13 @@ function fixture(root = fs.mkdtempSync(path.join(tmpdir(), 'git-avatar-cache-'))
     detail: { type: string };
     constructor(_type: string, options: { detail: { type: string } }) { this.detail = options.detail; }
   }
+  const nodeRequire = createRequire(import.meta.url);
+  const foundation = { fs, path, pluginLocalDataDirectory: () => root, gitCommitAvatarResults: new Map() };
   const context = createContext({
-    fs, path, Buffer, URL, AbortController, setTimeout, clearTimeout,
-    require: createRequire(import.meta.url),
+    Buffer, URL, AbortController, setTimeout, clearTimeout,
+    module: { exports: {} },
+    require: (name: string) => name === './foundation.js' ? foundation : nodeRequire(name),
     Date: { now: () => now }, fetch: fetchImage,
-    pluginLocalDataDirectory: () => root,
-    gitCommitAvatarResults: new Map(),
     CustomEvent: CacheEvent,
     window: { dispatchEvent: (event: CacheEvent) => events.push(event.detail) },
   });

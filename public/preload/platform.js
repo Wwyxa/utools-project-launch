@@ -1,3 +1,17 @@
+const {
+  builtinExternalApplications,
+  createProcessOutputDecoder,
+  editorKinds,
+  execFileSync,
+  expandPath,
+  fs,
+  normalizeTerminalPreferences,
+  os,
+  path,
+  spawn,
+  terminalKinds,
+} = require("./foundation.js");
+
 function getDirectoryStatus(targetPath) {
   if (!targetPath) {
     return { exists: false, isDirectory: false };
@@ -465,3 +479,11 @@ async function openExternalApplication(payload) {
     code: !useNative && !application?.command?.trim() ? "invalid-custom-command" : "application-unavailable",
   };
 }
+
+Object.assign(module.exports, {
+  directoryExists,
+  fileExists,
+  openExternalApplication,
+  openTerminal,
+  quoteShellToken,
+});

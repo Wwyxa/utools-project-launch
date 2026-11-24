@@ -1,7 +1,31 @@
+const {
+  commandOutputText,
+  environmentValue,
+  execFile,
+  expandPath,
+  expandWindowsEnvironmentVariables,
+  fs,
+  gitEnvironmentBootstrapTimeoutMs,
+  gitEnvironmentCache,
+  gitEnvironmentMarker,
+  mergePathEntries,
+  parseNullDelimitedEnvironment,
+  path,
+  setEnvironmentValue,
+} = require("./foundation.js");
+const gitDiffModule = require("./git-diff.js");
+const {
+  findGitRoot,
+  findGitRootAsync,
+  firstGitError,
+  runGitAsyncResult,
+  runGitResult,
+} = require("./git.js");
+
 let gitIntegrationEnvironmentPromise = null;
 
 async function resolveGitIntegrationEnvironment() {
-  if (gitExecutionEnvironment) return gitExecutionEnvironment;
+  if (gitEnvironmentCache.value) return gitEnvironmentCache.value;
   if (!gitIntegrationEnvironmentPromise) {
     gitIntegrationEnvironmentPromise = (async () => {
       const baseEnvironment = { ...process.env };
@@ -51,8 +75,8 @@ async function resolveGitIntegrationEnvironment() {
         const mergedPath = mergePathEntries([shellEnvironment.PATH, environmentValue(baseEnvironment, 'PATH')], ':');
         if (mergedPath) setEnvironmentValue(environment, 'PATH', mergedPath);
       }
-      if (!gitExecutionEnvironment) gitExecutionEnvironment = environment;
-      return gitExecutionEnvironment;
+      if (!gitEnvironmentCache.value) gitEnvironmentCache.value = environment;
+      return gitEnvironmentCache.value;
     })();
   }
   return gitIntegrationEnvironmentPromise;
@@ -284,7 +308,7 @@ async function predictGitIntegrationConflicts(projectPath, plan) {
 }
 
 async function gitIntegrationResult(repositoryPath, result, successMessage, failureMessage) {
-  const rebase = await readGitRebaseStateResult(repositoryPath);
+  const rebase = await gitDiffModule.readGitRebaseStateResult(repositoryPath);
   if (result.status === 0) {
     if (!rebase.ok) return { ok: false, message: rebase.failure.message };
     return rebase.value
@@ -293,8 +317,8 @@ async function gitIntegrationResult(repositoryPath, result, successMessage, fail
   }
   const conflicts = await runGitAsyncResult(repositoryPath, ['diff', '--name-only', '--diff-filter=U', '-z']);
   const conflictedFiles = conflicts.ok ? conflicts.stdout.split('\0').filter(Boolean) : [];
-  const mergeInProgress = await readGitMergeInProgressAsync(repositoryPath);
-  const mergeCommitMessage = mergeInProgress ? await readGitMergeMessageAsync(repositoryPath) : null;
+  const mergeInProgress = await gitDiffModule.readGitMergeInProgressAsync(repositoryPath);
+  const mergeCommitMessage = mergeInProgress ? await gitDiffModule.readGitMergeMessageAsync(repositoryPath) : null;
   return {
     ok: false,
     message: firstGitError(result, failureMessage),
@@ -313,7 +337,7 @@ function markGitOrdinaryRebase(repositoryPath) {
   const statePath = path.resolve(repositoryPath, result.stdout.trim());
   if (!fs.existsSync(statePath)) return { ok: true };
   try {
-    fs.writeFileSync(path.join(statePath, gitOrdinaryRebaseMarker), '');
+    fs.writeFileSync(path.join(statePath, gitDiffModule.gitOrdinaryRebaseMarker), '');
     return { ok: true };
   } catch (error) {
     return { ok: false, message: `无法记录变基状态：${error.message}` };
@@ -343,7 +367,7 @@ async function integrateGitCommit(projectPath, plan) {
 async function runGitRebaseControl(projectPath, action) {
   const repositoryPath = await findGitRootAsync(projectPath);
   if (!repositoryPath) return { ok: false, message: '未检测到 Git 仓库。' };
-  const rebase = await readGitRebaseStateResult(repositoryPath);
+  const rebase = await gitDiffModule.readGitRebaseStateResult(repositoryPath);
   if (!rebase.ok) return { ok: false, message: rebase.failure.message };
   if (!rebase.value) return { ok: false, message: '当前没有进行中的变基。' };
   if (rebase.value.interactive && action !== 'abort') {
@@ -359,3 +383,12 @@ async function runGitRebaseControl(projectPath, action) {
 function continueGitRebase(projectPath) { return runGitRebaseControl(projectPath, 'continue'); }
 function skipGitRebase(projectPath) { return runGitRebaseControl(projectPath, 'skip'); }
 function abortGitRebase(projectPath) { return runGitRebaseControl(projectPath, 'abort'); }
+
+Object.assign(module.exports, {
+  abortGitRebase,
+  continueGitRebase,
+  integrateGitCommit,
+  predictGitIntegrationConflicts,
+  prepareGitIntegration,
+  skipGitRebase,
+});

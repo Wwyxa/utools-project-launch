@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
-import { createContext, runInContext } from "node:vm";
+import { loadPreload } from "../scripts/helpers/load-preload.mjs";
 import type { ProjectBridge } from "../src/types";
 
 const createStorage = () => {
@@ -58,8 +58,7 @@ const loadPreloadBridge = (
     clearTimeout,
     window: sandboxWindow,
   };
-  createContext(sandbox);
-  runInContext(readFileSync(resolve("public/preload.js"), "utf8"), sandbox);
+  loadPreload(sandbox);
   if (!sandboxWindow.projectBridge) throw new Error("The real preload did not register projectBridge.");
   return sandboxWindow.projectBridge;
 };

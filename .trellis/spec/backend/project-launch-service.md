@@ -25,12 +25,12 @@ discovery, validation, and HTTP. Vue never reads discovery or sends raw requests
 All managed files live under `<plugin-local-data>/service/`. Legacy home-directory
 files are migration inputs, not the current service root.
 
-- Download into partial files, verify assets/checksums, replace atomically, and
-  retain restricted local install metadata. Failed replacement restores backup.
-  Automatic restart verifies installed executable trust without a network request.
-- Explicit local verification may accept the canonical executable or matching
-  platform release asset, rejecting symlinks before normalization. Passive status
-  reads do not create trust metadata. Update checks do not replace running binaries.
+- Verify downloads against the release checksum. Replace atomically and retain
+  restricted `install.json` metadata. Failed replacement restores the old file.
+- Hash on explicit enable or verification. Automatic restart may reuse a
+  successful check in the same preload instance while the expected hash and file
+  identity remain unchanged. Only confirmed manual trust can record a new hash
+  for a local file. Reject symlinks and leave running binaries intact.
 - Listen only on `127.0.0.1` with an assigned port. Validate discovery, token path,
   process identity, health identity, and protocol before use. Remove discovery only
   when its recorded owner is proven absent or the service shuts down cleanly.

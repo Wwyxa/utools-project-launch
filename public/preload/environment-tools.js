@@ -1,3 +1,14 @@
+const {
+  createProcessOutputDecoder,
+  environmentTools,
+  execFile,
+  normalizeBuiltinEnvironmentToolOverride,
+  normalizeCustomEnvironmentTool,
+  path,
+  spawn,
+} = require("./foundation.js");
+const { quoteShellToken } = require("./platform.js");
+
 const windowsNativeCommandPattern = /\.(?:com|exe)$/i;
 const windowsCommandShimPattern = /\.(?:bat|cmd)$/i;
 const windowsCommandShimUnsafePattern = /["&|<>^%!()\r\n]/;
@@ -191,3 +202,5 @@ async function detectEnvironmentTool(request) {
     checkedAt,
   };
 }
+
+Object.assign(module.exports, { detectEnvironmentTool, makeTargetPattern, shellCommandInvocation });

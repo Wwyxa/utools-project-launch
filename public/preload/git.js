@@ -1,7 +1,44 @@
+const {
+  TextDecoder,
+  execFile,
+  execFileSync,
+  expandPath,
+  fs,
+  gitActivityCache,
+  gitActivityCacheLimit,
+  gitActivityCacheTtlMs,
+  gitActivityChangesCache,
+  gitActivityChangesCacheLimit,
+  gitActivityDayCache,
+  gitActivityDayCacheLimit,
+  gitActivityDayCacheRecordLimit,
+  gitActivityDayCacheVersions,
+  gitActivityDayPageLimit,
+  gitActivityReadTimeoutMs,
+  gitCommitAvatarRequestTimeoutMs,
+  gitCommitAvatarResultLimit,
+  gitCommitAvatarResults,
+  gitCommitFieldSeparator,
+  gitRemoteProgressDispatchIntervalMs,
+  gitRemoteProgressQueueLimit,
+  gitWorkspaceEntryTimeoutMs,
+  gitWorkspaceStderrLimit,
+  gitWorkspaceWorkerLimit,
+  os,
+  path,
+  resolveGitExecutionEnvironment,
+  spawn,
+  spawnSync,
+} = require("./foundation.js");
+const { readCachedGitAvatar } = require("./git-avatar-cache.js");
+const githubAuthModule = require("./github-auth.js");
+const projectsModule = require("./projects.js");
+const runtimeRecordsModule = require("./runtime-records.js");
+
 function emit(detail) {
   if (detail.runtimeOwner === 'preload' && detail.runId) {
     detail.timestamp = detail.timestamp || new Date().toISOString();
-    appendRuntimeRecordEvent(detail);
+    runtimeRecordsModule.appendRuntimeRecordEvent(detail);
   }
   window.dispatchEvent(new CustomEvent('project-bridge-event', { detail }));
 }
@@ -2595,31 +2632,26 @@ let gitCommitAvatarRetryAt = 0;
 function fetchGitHubCommitAvatarRequest(owner, repository, commitHash, token) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), gitCommitAvatarRequestTimeoutMs);
-  return fetch(
+  return githubAuthModule.fetchGithubApi(
     `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/commits/${encodeURIComponent(commitHash)}`,
-    {
-      headers: {
-        Accept: "application/vnd.github+json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      signal: controller.signal,
-    },
+    { signal: controller.signal },
+    token,
   ).finally(() => clearTimeout(timeout));
 }
 
 async function fetchGitHubCommitAvatar(owner, repository, commitHash) {
   if (Date.now() < gitCommitAvatarRetryAt) return null;
-  const resolvedToken = await resolveGithubToken();
+  const credential = githubAuthModule.resolveGithubToken();
   let response;
   try {
-    response = await fetchGitHubCommitAvatarRequest(owner, repository, commitHash, resolvedToken?.token);
+    response = await fetchGitHubCommitAvatarRequest(owner, repository, commitHash, credential?.token);
   } catch {
     return null;
   }
-  if (response.status === 401 && resolvedToken?.token) {
-    markGithubTokenRejected(resolvedToken.token);
+  if (response.status === 401 && credential) {
+    githubAuthModule.markGithubTokenRejected(credential);
     try {
-      response = await fetchGitHubCommitAvatarRequest(owner, repository, commitHash, (await resolveGithubToken())?.token);
+      response = await fetchGitHubCommitAvatarRequest(owner, repository, commitHash);
     } catch {
       return null;
     }
@@ -2820,7 +2852,7 @@ function chooseGitBranchTip(repositoryPath, commitHash, preferredBranch = '') {
 }
 
 function resolveGitFilePath(repositoryPath, relativePath) {
-  const resolved = resolveProjectChild(repositoryPath, relativePath);
+  const resolved = projectsModule.resolveProjectChild(repositoryPath, relativePath);
   if (!resolved.relativePath) {
     throw new Error('请选择一个仓库内文件。');
   }
@@ -2993,7 +3025,7 @@ function readUntrackedFileDiffs(repositoryPath) {
   return readGitStatusEntries(repositoryPath)
     .filter((entry) => entry.status === 'UNTRACKED')
     .map((entry) => {
-      const resolved = resolveProjectChild(repositoryPath, entry.path);
+      const resolved = projectsModule.resolveProjectChild(repositoryPath, entry.path);
       if (!fs.existsSync(resolved.targetPath) || !fs.statSync(resolved.targetPath).isFile()) {
         return `diff --git a/${entry.path} b/${entry.path}\nnew file mode 000000\n--- /dev/null\n+++ b/${entry.path}\n@@\n[未跟踪目录或非普通文件，已跳过内容 diff]`;
       }
@@ -3985,3 +4017,73 @@ function checkoutGitRemoteBranch(projectPath, remoteRef, options = {}) {
     ? { ok: true, branch: name.split('/').slice(1).join('/'), message: `已检出远程分支 ${name}。` }
     : { ok: false, branch: name, message: firstGitError(result, '检出远程分支失败。') };
 }
+
+Object.assign(module.exports, {
+  amendGitCommit,
+  applyGitStash,
+  checkoutGitCommit,
+  checkoutGitRemoteBranch,
+  cherryPickGitCommit,
+  collectNumstatAsyncResult,
+  combineGitSnapshot,
+  commitGitStaged,
+  createEmptyGitCommitPage,
+  createEmptyGitStatusSnapshot,
+  createGitBranch,
+  createGitReadFailure,
+  createGitStash,
+  createGitTag,
+  deleteGitBranch,
+  deleteGitTag,
+  discardGitFile,
+  discardGitFiles,
+  dropGitStash,
+  emit,
+  findGitRoot,
+  findGitRootAsync,
+  findGitRootAsyncResult,
+  firstGitError,
+  getGitFileStatus,
+  gitHistoryActionInProgressMessage,
+  gitRefExists,
+  logStorageError,
+  normalizeGitRefName,
+  normalizeGitRemoteName,
+  normalizeGitRemoteUrl,
+  popGitStash,
+  readGitActivity,
+  readGitActivityChanges,
+  readGitActivityDay,
+  readGitBranchBaseAsync,
+  readGitBranchesAsyncResult,
+  readGitCommitAuthorAvatar,
+  readGitCommitMessageDiff,
+  readGitRemoteBranchesAsyncResult,
+  readGitRemotesAsync,
+  readGitRemotesAsyncResult,
+  readGitStatusEntriesAsyncResult,
+  readGitUpstreamAsync,
+  readGitUpstreamAsyncResult,
+  readGitWorkspaceSnapshot,
+  renameGitBranch,
+  resolveGitRemoteOperation,
+  resolveNamedGitRemoteOperation,
+  revertGitCommit,
+  runGit,
+  runGitAsync,
+  runGitAsyncResult,
+  runGitDiff,
+  runGitRemoteCommandResult,
+  runGitRemoteResult,
+  runGitResult,
+  stageGitFile,
+  stageGitFiles,
+  switchGitBranch,
+  truncateGitDiff,
+  undoLastGitCommit,
+  unstageGitFile,
+  unstageGitFiles,
+  validateGitRefName,
+  validateGitRemoteName,
+  validateGitRemoteUrl,
+});

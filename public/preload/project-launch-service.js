@@ -1,3 +1,62 @@
+const {
+  crypto,
+  execFile,
+  expandPath,
+  fs,
+  http,
+  https,
+  path,
+  pluginLocalDataDirectory,
+  projectLaunchServiceAllowedDownloadHosts,
+  projectLaunchServiceDownloadRedirectLimit,
+  projectLaunchServiceDownloadTimeoutMs,
+  projectLaunchServiceEventPollIntervalMs,
+  projectLaunchServiceExecutableLimitBytes,
+  projectLaunchServiceMetadataLimitBytes,
+  projectLaunchServiceProtocolVersion,
+  projectLaunchServiceReleaseApiUrl,
+  projectLaunchServiceRequestTimeoutMs,
+  projectLaunchServiceStartupTimeoutMs,
+  projectLaunchServiceSyncResponseLimitBytes,
+  projectLaunchServiceSyncWaitMs,
+  projectLaunchServiceUpcomingLimit,
+  shell,
+  spawn,
+  spawnSync,
+} = require("./foundation.js");
+const { emit } = require("./git.js");
+const preferencesModule = require("./preferences.js");
+const { appendRuntimeDiagnostic, runtimeRecordsDirectory } = require("./runtime-records.js");
+
+let projectLaunchServiceProcess = null;
+let verifiedServiceExecutable = null;
+let projectLaunchServiceEventCursor = 0;
+let projectLaunchServiceEventPollTimer = null;
+let projectLaunchServiceEventPollInFlight = false;
+let projectLaunchServiceStatusQueue = Promise.resolve();
+let projectLaunchServiceSyncRevision = '';
+let projectLaunchServiceSyncInstance = '';
+let projectLaunchServiceCancelSync = null;
+let projectLaunchServiceRetryDelayMs = 0;
+let projectLaunchServicePollUnavailable = false;
+let projectLaunchServiceForegroundRevision = 0;
+let projectLaunchServiceLastBroadcastSignature = "";
+
+function applyProjectLaunchServiceEnabled(enabled) {
+  if (!enabled) {
+    projectLaunchServiceLastBroadcastSignature = "";
+    projectLaunchServiceCancelSync?.();
+    projectLaunchServiceSyncRevision = '';
+    projectLaunchServiceRetryDelayMs = 0;
+  }
+  if (enabled && pluginLocalDataDirectory() && fs.existsSync(projectLaunchServiceDiscoveryPath())) {
+    scheduleProjectLaunchServiceEventPoll(0);
+  } else if (projectLaunchServiceEventPollTimer) {
+    clearTimeout(projectLaunchServiceEventPollTimer);
+    projectLaunchServiceEventPollTimer = null;
+  }
+}
+
 function projectLaunchServiceTarget() {
   const architecture =
     process.arch === 'x64' ? 'amd64' : process.arch === 'arm64' ? 'arm64' : process.arch || 'unknown';
@@ -234,7 +293,7 @@ function readProjectLaunchServiceInstallMetadata() {
   try {
     metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
   } catch (error) {
-    throw projectLaunchServiceInstallVerificationError('项目启动服务缺少可信安装记录。请重新下载或手动验证后再启用。');
+    throw projectLaunchServiceInstallVerificationError('项目启动服务缺少可信安装记录。请重新下载，或在设置中确认信任本地安装。');
   }
 
   const target = projectLaunchServiceTarget();
@@ -245,30 +304,36 @@ function readProjectLaunchServiceInstallMetadata() {
     typeof metadata.sha256 !== 'string' ||
     !/^[0-9a-f]{64}$/i.test(metadata.sha256)
   ) {
-    throw projectLaunchServiceInstallVerificationError('项目启动服务安装记录无效。请重新下载或手动验证后再启用。');
+    throw projectLaunchServiceInstallVerificationError('项目启动服务安装记录无效。请重新下载，或在设置中确认信任本地安装。');
   }
   return metadata;
 }
 
-function verifyProjectLaunchServiceInstalledExecutable() {
+function verifyProjectLaunchServiceInstalledExecutable(onlyIfChanged = false) {
   const metadata = readProjectLaunchServiceInstallMetadata();
+  const executablePath = projectLaunchServiceExecutablePath();
+  const expectedHash = metadata.sha256.toLowerCase();
+  let fingerprint;
   let actualHash;
   try {
-    actualHash = crypto
-      .createHash('sha256')
-      .update(fs.readFileSync(projectLaunchServiceExecutablePath()))
-      .digest('hex');
+    const stats = fs.lstatSync(executablePath);
+    if (!stats.isFile() || stats.size > projectLaunchServiceExecutableLimitBytes) {
+      throw new Error('Invalid service executable.');
+    }
+    fingerprint = JSON.stringify([executablePath, expectedHash, stats.dev, stats.ino, stats.size, stats.mtimeMs, stats.ctimeMs]);
+    if (onlyIfChanged && verifiedServiceExecutable === fingerprint) return;
+    verifiedServiceExecutable = null;
+    actualHash = crypto.createHash('sha256').update(fs.readFileSync(executablePath)).digest('hex');
   } catch (error) {
-    throw projectLaunchServiceInstallVerificationError('无法读取项目启动服务文件。请重新下载或手动验证后再启用。');
+    throw projectLaunchServiceInstallVerificationError('服务文件不可读或无效，请重新安装。');
   }
-  if (actualHash !== metadata.sha256) {
-    throw projectLaunchServiceInstallVerificationError(
-      '项目启动服务文件已变更，无法自动启动。请重新下载或手动验证后再启用。',
-    );
+  if (actualHash !== expectedHash) {
+    throw projectLaunchServiceInstallVerificationError('服务文件已变更，请重新下载或信任本地安装。');
   }
+  verifiedServiceExecutable = fingerprint;
 }
 
-function verifyProjectLaunchServiceManually() {
+function recordManualProjectLaunchServiceTrust() {
   const directoryPath = projectLaunchServiceDirectoryPath();
   const metadataPath = projectLaunchServiceInstallMetadataPath();
   const metadataPartialPath = `${metadataPath}.partial`;
@@ -560,13 +625,27 @@ async function downloadProjectLaunchService() {
 }
 
 async function verifyProjectLaunchServiceInstall() {
+  const status = await readProjectLaunchServiceStatus({ includeState: true });
+  if (!status.expectedAssetName) return status;
+  try {
+    verifyProjectLaunchServiceInstalledExecutable();
+    return status;
+  } catch (error) {
+    return serviceStatusWithError(status, error);
+  }
+}
+
+async function trustProjectLaunchServiceInstall(options) {
   const status = await readProjectLaunchServiceStatus();
-  if (status.running) {
-    return serviceStatusWithError(status, new Error('请先停止项目启动服务，再验证服务文件。'));
+  if (options?.confirmed !== true) {
+    return serviceStatusWithError(status, new Error('请确认信任本地项目启动服务文件。'));
+  }
+  if (status.running || projectLaunchServiceProcess) {
+    return serviceStatusWithError(status, new Error('请先停止项目启动服务，再信任本地安装。'));
   }
   try {
-    verifyProjectLaunchServiceManually();
-    return readProjectLaunchServiceStatus();
+    recordManualProjectLaunchServiceTrust();
+    return verifyProjectLaunchServiceInstall();
   } catch (error) {
     return serviceStatusWithError(status, error);
   }
@@ -1205,7 +1284,7 @@ function readProjectLaunchServiceStatus(options = {}) {
 
 async function readProjectLaunchServiceStatusNow(options = {}) {
   const status = projectLaunchServiceBaseStatus();
-  if (options.waitForChanges === true && !readProjectLaunchServicePreferences().enabled) {
+  if (options.waitForChanges === true && !preferencesModule.readProjectLaunchServicePreferences().enabled) {
     return { status, batch: null, cancelled: true };
   }
   if (!status.installed) {
@@ -1226,14 +1305,14 @@ async function readProjectLaunchServiceStatusNow(options = {}) {
   } catch (error) {
     if (error?.code === 'ENOENT') return projectLaunchServiceStatusResult(status, null, options);
     if (error?.code === 'protocol-mismatch') status.state = 'incompatible';
-    else status.state = readProjectLaunchServicePreferences().enabled ? 'unavailable' : 'installed';
+    else status.state = preferencesModule.readProjectLaunchServicePreferences().enabled ? 'unavailable' : 'installed';
     status.message = error instanceof Error ? error.message : '项目启动服务发现失败。';
     return projectLaunchServiceStatusResult(status, null, options);
   }
 
   try {
     if (options.waitForChanges === true) {
-      if (!readProjectLaunchServicePreferences().enabled) {
+      if (!preferencesModule.readProjectLaunchServicePreferences().enabled) {
         return { status, batch: null, cancelled: true };
       }
       options.waitForChanges = options.foregroundRevision === projectLaunchServiceForegroundRevision;
@@ -1327,7 +1406,11 @@ function waitForProjectLaunchService() {
   });
 }
 
-async function startProjectLaunchService(options = {}) {
+function startProjectLaunchService() {
+  return launchProjectLaunchService(false);
+}
+
+async function launchProjectLaunchService(verifyOnlyIfChanged) {
   const initial = projectLaunchServiceBaseStatus();
   try {
     initial.installed = fs.statSync(initial.executablePath).isFile();
@@ -1336,21 +1419,16 @@ async function startProjectLaunchService(options = {}) {
   }
   if (!initial.installed) return initial;
 
-  if (options.requireVerifiedInstall !== false) {
-    try {
-      verifyProjectLaunchServiceInstalledExecutable();
-    } catch (error) {
-      return serviceStatusWithError(initial, error);
-    }
-  }
-
   const current = await readProjectLaunchServiceStatus();
-  if (current.state === 'healthy' && current.running) return current;
-  if (current.state === 'incompatible') return current;
+  const alreadyRunning = current.state === 'healthy' && current.running;
+  if (current.state === 'incompatible' || (alreadyRunning && verifyOnlyIfChanged)) return current;
 
   try {
-    fs.mkdirSync(initial.directoryPath, { recursive: true });
-    const child = spawn(initial.executablePath, ['--state-dir', initial.directoryPath, '--runtime-dir', runtimeRecordsDirectory()], {
+    verifyProjectLaunchServiceInstalledExecutable(verifyOnlyIfChanged);
+    if (alreadyRunning) return current;
+
+    const args = ['--state-dir', initial.directoryPath, '--runtime-dir', runtimeRecordsDirectory()];
+    const child = spawn(initial.executablePath, args, {
       cwd: initial.directoryPath,
       detached: true,
       stdio: 'ignore',
@@ -1417,7 +1495,7 @@ async function stopProjectLaunchService() {
 }
 
 async function reconcileProjectLaunchService() {
-  const preferences = readProjectLaunchServicePreferences();
+  const preferences = preferencesModule.readProjectLaunchServicePreferences();
   if (!preferences.enabled) {
     return readProjectLaunchServiceStatus({ includeState: true });
   }
@@ -1430,7 +1508,7 @@ async function reconcileProjectLaunchService() {
   let status = result.status;
   let batch = result.batch;
   if (status.state !== 'healthy' || !status.running) {
-    status = await startProjectLaunchService({ requireVerifiedInstall: true });
+    status = await launchProjectLaunchService(true);
   }
   if (status.state !== 'healthy' || !status.running) return status;
 
@@ -1462,7 +1540,7 @@ function pollProjectLaunchServiceEvents(emitEvents = true, waitForChanges = fals
     if (!waitForChanges) projectLaunchServiceCancelSync?.();
     return projectLaunchServiceEventPollInFlight;
   }
-  if (!readProjectLaunchServicePreferences().enabled) return Promise.resolve(false);
+  if (!preferencesModule.readProjectLaunchServicePreferences().enabled) return Promise.resolve(false);
   projectLaunchServiceEventPollInFlight = pollProjectLaunchServiceEventsNow(emitEvents, waitForChanges);
   return projectLaunchServiceEventPollInFlight;
 }
@@ -1476,7 +1554,7 @@ async function pollProjectLaunchServiceEventsNow(emitEvents, waitForChanges) {
       returnEventBatch: true,
       waitForChanges,
     });
-    if (result.cancelled || !readProjectLaunchServicePreferences().enabled) return false;
+    if (result.cancelled || !preferencesModule.readProjectLaunchServicePreferences().enabled) return false;
     if (result.unchanged) {
       projectLaunchServicePollUnavailable = false;
       return false;
@@ -1523,7 +1601,7 @@ async function pollProjectLaunchServiceEventsNow(emitEvents, waitForChanges) {
 
 function scheduleProjectLaunchServiceEventPoll(delay = projectLaunchServiceEventPollIntervalMs) {
   if (projectLaunchServiceEventPollTimer) clearTimeout(projectLaunchServiceEventPollTimer);
-  if (!readProjectLaunchServicePreferences().enabled) return;
+  if (!preferencesModule.readProjectLaunchServicePreferences().enabled) return;
   projectLaunchServiceEventPollTimer = setTimeout(async () => {
     projectLaunchServiceEventPollTimer = null;
     const hasMore = await pollProjectLaunchServiceEvents(true, true);
@@ -1598,7 +1676,7 @@ function shouldUseProjectLaunchServiceRuntime(options = {}) {
   if (options.runtimeOwner === 'preload') {
     return false;
   }
-  return options.runtimeOwner === 'service' || (readProjectLaunchServicePreferences().enabled && options.runId);
+  return options.runtimeOwner === 'service' || (preferencesModule.readProjectLaunchServicePreferences().enabled && options.runId);
 }
 
 async function getProjectLaunchServiceRunStatus(runId) {
@@ -1647,3 +1725,34 @@ async function sendProjectLaunchServiceRunInput(runId, input) {
   await pollProjectLaunchServiceEvents(true);
   return response.payload || { sent: false, message: '项目启动服务没有返回输入结果。' };
 }
+
+Object.assign(module.exports, {
+  applyProjectLaunchServiceEnabled,
+  checkProjectLaunchServiceUpdate,
+  createPreloadRunId,
+  downloadProjectLaunchService,
+  getProjectLaunchServiceRunStatus,
+  ignoreMissedProjectLaunchServiceAutomationExecution,
+  listProjectLaunchServiceAutomationExecutions,
+  openProjectLaunchServiceDirectory,
+  projectLaunchServiceProcessMatchesAsync,
+  projectLaunchServiceReleaseUrl,
+  projectLaunchServiceResponseError,
+  projectLaunchServiceTarget,
+  readProjectLaunchServiceDiscovery,
+  readProjectLaunchServiceStatus,
+  readProjectLaunchServiceToken,
+  reconcileProjectLaunchService,
+  requestProjectLaunchService,
+  requestProjectLaunchServiceHealth,
+  runProjectLaunchServiceCommand,
+  sendProjectLaunchServiceRunInput,
+  serviceRunCount,
+  shouldUseProjectLaunchServiceRuntime,
+  startProjectLaunchService,
+  stopProjectLaunchService,
+  stopProjectLaunchServiceRun,
+  syncProjectLaunchServiceAutomation,
+  trustProjectLaunchServiceInstall,
+  verifyProjectLaunchServiceInstall,
+});

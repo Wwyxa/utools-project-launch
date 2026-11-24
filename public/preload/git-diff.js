@@ -1,3 +1,52 @@
+const {
+  expandPath,
+  fs,
+  gitCommitFieldSeparator,
+  gitCommitRecordSeparator,
+  gitCommitShortStatSeparator,
+  ignoredFileTreeDirs,
+  path,
+} = require("./foundation.js");
+const gitIntegrationModule = require("./git-integration.js");
+const {
+  collectNumstatAsyncResult,
+  combineGitSnapshot,
+  createEmptyGitCommitPage,
+  createEmptyGitStatusSnapshot,
+  createGitReadFailure,
+  findGitRoot,
+  findGitRootAsync,
+  findGitRootAsyncResult,
+  firstGitError,
+  getGitFileStatus,
+  gitHistoryActionInProgressMessage,
+  gitRefExists,
+  normalizeGitRefName,
+  normalizeGitRemoteName,
+  normalizeGitRemoteUrl,
+  readGitBranchBaseAsync,
+  readGitBranchesAsyncResult,
+  readGitRemoteBranchesAsyncResult,
+  readGitRemotesAsync,
+  readGitRemotesAsyncResult,
+  readGitStatusEntriesAsyncResult,
+  readGitUpstreamAsync,
+  readGitUpstreamAsyncResult,
+  resolveGitRemoteOperation,
+  resolveNamedGitRemoteOperation,
+  runGit,
+  runGitAsync,
+  runGitAsyncResult,
+  runGitDiff,
+  runGitRemoteCommandResult,
+  runGitRemoteResult,
+  runGitResult,
+  validateGitRefName,
+  validateGitRemoteName,
+  validateGitRemoteUrl,
+} = require("./git.js");
+const { pathExists, resolveProjectChild } = require("./projects.js");
+
 function normalizeGitDiffOptions(options = {}) {
   const requestedScope = String(options?.scope || "combined");
   return {
@@ -819,7 +868,7 @@ async function mergeGitBaseBranch(projectPath) {
     };
   }
 
-  const preview = await prepareGitIntegration(repositoryPath, "merge", `refs/remotes/${base.ref}`, base.ref);
+  const preview = await gitIntegrationModule.prepareGitIntegration(repositoryPath, "merge", `refs/remotes/${base.ref}`, base.ref);
   if (!preview.ok || !preview.plan) return preview;
   if (preview.plan.branch !== branch) return { ok: false, message: "当前分支已变化，请重新合并基点分支。" };
   const countsResult = await runGitAsyncResult(repositoryPath, ["rev-list", "--count", `HEAD..${base.ref}`]);
@@ -833,7 +882,7 @@ async function mergeGitBaseBranch(projectPath) {
     };
   }
 
-  const mergeResult = await integrateGitCommit(repositoryPath, preview.plan);
+  const mergeResult = await gitIntegrationModule.integrateGitCommit(repositoryPath, preview.plan);
   if (mergeResult.ok) {
     const headResult = await runGitAsyncResult(repositoryPath, ["rev-parse", "--verify", "HEAD"]);
     const fastForward = headResult.ok && headResult.stdout.trim() === preview.plan.targetHash;
@@ -1542,3 +1591,40 @@ async function readGitSnapshot(projectPath, options = {}) {
     }
   );
 }
+
+Object.assign(module.exports, {
+  abortGitMerge,
+  addGitRemote,
+  deleteGitRemoteBranch,
+  fetchGitRemote,
+  fetchGitRemoteByName,
+  gitOrdinaryRebaseMarker,
+  initializeGitRepository,
+  inspectProjectPath,
+  listProjectSubdirectories,
+  mergeGitBaseBranch,
+  pickProjectPath,
+  pickQuickLinkPath,
+  publishGitBranch,
+  pullGitRemote,
+  pushGitRemote,
+  pushGitTag,
+  readGitCommitFileDiff,
+  readGitCommitFiles,
+  readGitCommits,
+  readGitCommitsResult,
+  readGitFileDiff,
+  readGitMergeInProgressAsync,
+  readGitMergeMessageAsync,
+  readGitRebaseStateResult,
+  readGitSnapshot,
+  readGitSnapshotResult,
+  readGitStatusSnapshot,
+  readGitStatusSnapshotResult,
+  readGitTagInfo,
+  readGitWorkingTreeSnapshot,
+  readGitWorkingTreeSnapshotResult,
+  removeGitRemote,
+  renameGitRemote,
+  setGitRemoteUrl,
+});

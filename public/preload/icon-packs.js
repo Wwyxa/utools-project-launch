@@ -1,3 +1,6 @@
+const { crypto, fs, https, path, pluginLocalDataDirectory, shell } = require("./foundation.js");
+const { readUiPreferences, saveUiPreferences } = require("./preferences.js");
+
 const iconPackSchemaVersion = 1;
 const iconPackHostVersion = 1;
 const iconPackBuiltinId = "builtin";
@@ -856,3 +859,14 @@ async function removeIconPack() {
     };
   }
 }
+
+Object.assign(module.exports, {
+  checkIconPackUpdate,
+  downloadIconPack,
+  getIconPackStatus,
+  loadInstalledIconPack,
+  openIconPackDirectory,
+  openIconPackReleases,
+  removeIconPack,
+  verifyIconPackInstall,
+});

@@ -61,17 +61,21 @@ try {
   assert.equal(exitCode, 0);
   child = null;
 
-  const api = runInNewContext(fs.readFileSync("public/preload/runtime-records.js", "utf8") + `
-    ({ listRuntimeRecords, readRuntimeRecordLogPage, beginRuntimeRecord, appendRuntimeRecordEvent,
-       updateRuntimeRecordRetention, clearRuntimeRecords })`, {
-    fs, path, crypto, process, Buffer, console, setTimeout, clearTimeout,
+  const foundation = {
+    fs, path, crypto,
     pluginLocalDataDirectory: () => root,
     writeJsonFileAtomic: (file, value) => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file + ".tmp", JSON.stringify(value));
       fs.renameSync(file + ".tmp", file);
     },
-    localStateWriteError: (error) => ({ ok: false, error: error.message }),
+  };
+  const localState = { localStateWriteError: (error) => ({ ok: false, error: error.message }) };
+  const api = runInNewContext(fs.readFileSync("public/preload/runtime-records.js", "utf8") + `
+    ({ listRuntimeRecords, readRuntimeRecordLogPage, beginRuntimeRecord, appendRuntimeRecordEvent,
+       updateRuntimeRecordRetention, clearRuntimeRecords })`, {
+    process, Buffer, console, setTimeout, clearTimeout, module: { exports: {} },
+    require: (name) => name === "./foundation.js" ? foundation : localState,
   });
   const goRecords = await api.listRuntimeRecords("contract-project");
   assert.equal(goRecords[0].source, "service");

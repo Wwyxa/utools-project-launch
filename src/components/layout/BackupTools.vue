@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { ChevronDown, CloudUpload, Download, FolderOpen, RefreshCw, RotateCcw, Trash2 } from "lucide-vue-next";
 import { useStore } from "../../store/useStore";
-import type { BackupEntry, BackupRestoreOptions, BackupSummary } from "../../types";
+import type { BackupEntry, BackupListResult, BackupRestoreOptions, BackupSummary } from "../../types";
 import ActionDialog from "../common/ActionDialog.vue";
 import { showActionStatus } from "../common/actionStatus";
 import { waitForVisualFeedback } from "../../lib/visualFeedback";
 
 const store = useStore();
-const entries = ref<BackupEntry[]>([]);
-const syncState = ref<null | 0 | 1>(null);
+const inventory = ref<BackupListResult | null>(null);
+const entries = computed(() => inventory.value?.entries ?? []);
+const syncState = computed(() => inventory.value?.syncState);
+const capacityReached = computed(() => {
+  const result = inventory.value;
+  if (!result) return false;
+  return result.usage.entries >= result.limits.entries || result.usage.totalBytes >= result.limits.totalBytes;
+});
 const busy = ref(false);
 const preview = ref<BackupSummary | null>(null);
 const restoreDialogOpen = ref(false);
@@ -27,10 +33,11 @@ const buttonClass = "ui-btn ui-btn--secondary";
 const iconButtonClass = "ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm";
 
 function sizeLabel(bytes: number) {
-  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (bytes < 1_000) return `${bytes} B`;
+  return bytes < 1_000_000 ? `${(bytes / 1_000).toFixed(1)} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
-function sourceLabel(summary: BackupSummary) {
+function sourceLabel(summary: Pick<BackupSummary, "source">) {
   const platform =
     ({ win32: "Windows", darwin: "macOS", linux: "Linux" } as Record<string, string>)[summary.source.platform] ||
     summary.source.platform;
@@ -42,12 +49,10 @@ function dateLabel(value: string) {
 }
 
 async function refreshList() {
-  const result = await store.listBackups();
-  entries.value = result.entries;
-  syncState.value = result.syncState;
+  inventory.value = await store.listBackups();
 }
 
-async function run(operation: () => Promise<void>) {
+async function run(operation: () => Promise<void>, refreshAfter = false) {
   if (busy.value) return;
   busy.value = true;
   try {
@@ -55,6 +60,13 @@ async function run(operation: () => Promise<void>) {
   } catch (reason) {
     showActionStatus({ state: "error", message: reason instanceof Error ? reason.message : String(reason) });
   } finally {
+    if (refreshAfter) {
+      try {
+        await refreshList();
+      } catch {
+        inventory.value = null;
+      }
+    }
     busy.value = false;
   }
 }
@@ -65,16 +77,10 @@ async function create(destination: "local" | "utools") {
     if (!result.canceled) {
       showActionStatus({
         state: "success",
-        message: result.path ? "备份已导出到本地。" : "备份已保存到 uTools 数据库。",
+        message: result.path ? "本地备份已导出。" : "已保存到 uTools。",
       });
     }
-    if (destination === "utools") await refreshList();
-  });
-  if (destination === "utools") {
-    try {
-      await refreshList();
-    } catch {}
-  }
+  }, destination === "utools");
 }
 
 async function prepare(entry?: BackupEntry) {
@@ -91,15 +97,14 @@ async function restore() {
   if (busy.value) return;
   const restoreOptions = { ...options.value };
   restoreConfirm.value = false;
-  restoreDialogOpen.value = false;
   await run(async () => {
     showActionStatus({ state: "loading", message: "正在导入备份..." });
     await waitForVisualFeedback();
-    const result = await store.restoreBackup(restoreOptions);
+    await store.restoreBackup(restoreOptions);
     preview.value = null;
     restoreConfirm.value = false;
     restoreDialogOpen.value = false;
-    showActionStatus({ state: "success", message: "备份已导入。恢复前备份已保存在本机。" });
+    showActionStatus({ state: "success", message: "备份已导入。" });
     await store.refreshStorageOverview();
   });
   restoreConfirm.value = false;
@@ -124,11 +129,8 @@ async function remove() {
     showActionStatus({ state: "loading", message: "正在删除备份..." });
     await waitForVisualFeedback();
     await store.deleteBackup(entry.id);
-    pendingDelete.value = null;
-    await refreshList();
     showActionStatus({ state: "success", message: "备份已删除。" });
-  });
-  pendingDelete.value = null;
+  }, true);
 }
 
 async function download(entry: BackupEntry) {
@@ -154,7 +156,7 @@ onMounted(() => {
       </button>
     </div>
     <p class="text-xs leading-5 text-on-surface-variant">
-      备份包含所有项目、插件配置及其中的环境变量和密钥；不包含项目源文件和头像缓存。恢复时保留本机已有的头像缓存。
+      备份包含项目和设置。文件未加密，环境变量可能含敏感值。
     </p>
     <p v-if="!store.supportsBridge" class="text-xs text-on-surface-variant">请在 uTools 中管理备份。</p>
 
@@ -170,7 +172,7 @@ onMounted(() => {
           @click="cloudListOpen = !cloudListOpen"
         >
           <ChevronDown :size="14" :class="cloudListOpen ? 'rotate-180' : ''" />
-          <span>当前备份（{{ entries.length }}）</span>
+          <span>备份列表</span>
         </button>
         <button
           type="button"
@@ -184,6 +186,25 @@ onMounted(() => {
         </button>
       </div>
     </div>
+    <template v-if="store.supportsBridge">
+      <p v-if="inventory" class="text-xs leading-5 text-on-surface-variant">
+        本机可见用量 {{ inventory.usage.entries }} / {{ inventory.limits.entries }} 份 ·
+        {{ sizeLabel(inventory.usage.totalBytes) }} / {{ sizeLabel(inventory.limits.totalBytes) }} ·
+        单份上限 {{ sizeLabel(inventory.limits.perBackupBytes) }}
+      </p>
+      <p v-if="syncState !== null" class="text-xs leading-5 text-on-surface-variant">
+        云备份占用 uTools 账号同步空间。
+      </p>
+      <p v-if="syncState === 1" class="text-xs leading-5 text-status-warning">
+        正在同步，请稍后刷新。
+      </p>
+      <p v-else-if="syncState === null" class="text-xs leading-5 text-on-surface-variant">
+        同步未开启。换机或重装前请开启同步，或导出本地备份。
+      </p>
+      <p v-if="capacityReached" class="text-xs leading-5 text-status-warning">
+        已达上限，请删除旧备份或导出到本地。
+      </p>
+    </template>
     <div v-if="cloudListOpen" class="space-y-2">
       <ul v-if="entries.length" class="max-h-80 divide-y divide-border-subtle overflow-y-auto">
         <li
@@ -196,9 +217,14 @@ onMounted(() => {
               <span class="break-all">{{ entry.name }}</span>
               <span v-if="!entry.complete" class="shrink-0 text-xs text-status-warning">未完成／同步中</span>
             </div>
-            <p class="mt-1 break-words text-xs text-on-surface-variant">{{ sourceLabel(entry) }}</p>
+            <p v-if="entry.summary" class="mt-1 break-words text-xs text-on-surface-variant">
+              {{ sourceLabel(entry.summary) }}
+            </p>
             <p class="mt-0.5 text-xs text-on-surface-variant">
-              {{ dateLabel(entry.createdAt) }} · {{ entry.projectCount }} 个项目 · {{ sizeLabel(entry.bytes) }}
+              <template v-if="entry.summary">
+                {{ dateLabel(entry.summary.createdAt) }} · {{ entry.summary.projectCount }} 个项目 ·
+              </template>
+              {{ sizeLabel(entry.bytes) }}
             </p>
           </div>
           <div class="flex shrink-0 items-center gap-1">
@@ -293,7 +319,7 @@ onMounted(() => {
       </div>
     </template>
     <p class="text-xs text-on-surface-variant">
-      导入的自动任务保持暂停；恢复配置时项目启动服务保持关闭。导入前会在本机保存恢复前备份。
+      导入前会保存本机备份。导入的自动任务暂停，恢复配置后启动服务保持关闭。
     </p>
   </ActionDialog>
   <ActionDialog
@@ -302,12 +328,12 @@ onMounted(() => {
     title="确认导入备份"
     :message="
       !options.projects
-        ? '备份中的插件配置将写入当前设备。'
+        ? '恢复插件设置，保留本机凭据。'
         : options.projectMode === 'replace'
-          ? '当前所有项目将被备份中的项目替换，公共项目的变更会同步到其他设备。'
-          : '同 ID 项目会被备份覆盖，其他项目保留；公共项目的变更会同步到其他设备。'
+          ? '替换所有项目。公共项目的变更会同步到其他设备。'
+          : '覆盖同 ID 项目。公共项目的变更会同步到其他设备。'
     "
-    :detail="options.configuration ? '插件配置将替换为备份中的配置。' : ''"
+    :detail="options.projects && options.configuration ? '同时恢复插件设置，保留本机凭据。' : ''"
     primary-label="确认导入"
     cancel-label="取消"
     :busy="busy"
@@ -318,8 +344,7 @@ onMounted(() => {
     :open="Boolean(pendingDelete)"
     icon="trash"
     title="删除 uTools 备份"
-    :message="`删除“${pendingDelete?.name || ''}”？此删除会同步到其他设备。`"
-    detail="不会删除当前已导入的项目或本地备份文件。"
+    :message="`删除「${pendingDelete?.name || ''}」？删除会同步到其他设备。`"
     primary-label="删除备份"
     :busy="busy"
     @primary="remove"

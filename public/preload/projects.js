@@ -1,3 +1,23 @@
+const { makeTargetPattern } = require("./environment-tools.js");
+const {
+  commonProjectDirs,
+  execFile,
+  expandPath,
+  fs,
+  ignoredFileTreeDirs,
+  imageFileExtensions,
+  os,
+  path,
+  projectDocPrefix,
+  schemaVersion,
+  shell,
+  textFileExtensions,
+  textFileNamePatterns,
+} = require("./foundation.js");
+const gitModule = require("./git.js");
+const localStateModule = require("./local-state.js");
+const { directoryExists, fileExists } = require("./platform.js");
+
 function readPackageScripts(projectPath) {
   const resolvedPath = expandPath(projectPath);
   const packagePath = path.join(resolvedPath, "package.json");
@@ -401,13 +421,13 @@ function readProjects() {
     const publicDocProjects = docs
       .map((document) => document.project)
       .filter((project) => project && storedProjectVisibility(project) !== "private");
-    const localPrivateProjects = readLocalPrivateProjects();
+    const localPrivateProjects = localStateModule.readLocalPrivateProjects();
     const projectsById = new Map(
       [...publicDocProjects, ...localPrivateProjects].map((project) => [project.id, project]),
     );
     return sortProjectsByStoredOrder(normalizeStoredProjects([...projectsById.values()]));
   } catch (error) {
-    logStorageError("read projects", error);
+    gitModule.logStorageError("read projects", error);
     throw error;
   }
 }
@@ -427,7 +447,7 @@ function readCanonicalStoredProject(projectId) {
 }
 
 function readPersistedProject(projectId) {
-  return readLocalPrivateProject(projectId) || readCanonicalStoredProject(projectId);
+  return localStateModule.readLocalPrivateProject(projectId) || readCanonicalStoredProject(projectId);
 }
 
 function completePublishedProjectWrite(project) {
@@ -436,7 +456,7 @@ function completePublishedProjectWrite(project) {
   if (!storedValueEquals(toPlainJson(verified), toPlainJson(toStoredProject(project)))) {
     throw new Error(`项目配置保存后回读校验失败（${project.id}）。`);
   }
-  const removed = removeLocalPrivateProject(project.id);
+  const removed = localStateModule.removeLocalPrivateProject(project.id);
   if (!removed.ok) throw new Error(removed.error || `项目 ${project.id} 的本地私有副本删除失败。`);
 }
 
@@ -471,17 +491,17 @@ function writeStoredProject(project, options = {}) {
   if (normalizedProject.visibility === "private") {
     // Public → private transition: the local file is written and verified
     // first; only then may the syncing document be removed.
-    const writeResult = writeLocalPrivateProject(normalizedProject);
+    const writeResult = localStateModule.writeLocalPrivateProject(normalizedProject);
     if (!writeResult.ok) {
       const error = new Error(writeResult.error || "私有项目写入本地数据目录失败。");
-      logStorageError("save private project to local data", error);
+      gitModule.logStorageError("save private project to local data", error);
       throw error;
     }
     if (readCurrentProjectDocument(normalizedProject.id)) {
       try {
         removeStoredProjectDocument(normalizedProject.id);
       } catch (error) {
-        logStorageError("remove syncing document after privatizing project", error);
+        gitModule.logStorageError("remove syncing document after privatizing project", error);
         throw error;
       }
     }
@@ -491,7 +511,7 @@ function writeStoredProject(project, options = {}) {
   try {
     writePublicProjectDocument(normalizedProject, options);
   } catch (error) {
-    logStorageError("save project to uTools db", error);
+    gitModule.logStorageError("save project to uTools db", error);
     throw error;
   }
 
@@ -513,7 +533,7 @@ function mutateStoredProject(projectId, mutateProject) {
   try {
     for (let attempt = 0; attempt < projectDocumentMutationMaxAttempts; attempt += 1) {
       const currentDocument = readCurrentProjectDocument(normalizedProjectId);
-      const currentLocalProject = readLocalPrivateProject(normalizedProjectId);
+      const currentLocalProject = localStateModule.readLocalPrivateProject(normalizedProjectId);
       const currentProject = currentLocalProject
         ? toStoredProject(currentLocalProject)
         : currentDocument?.project && storedProjectVisibility(currentDocument.project) !== "private"
@@ -533,7 +553,7 @@ function mutateStoredProject(projectId, mutateProject) {
         if (normalizedProject.visibility === "private") {
           // Private projects live in local files; the syncing document (when
           // one is still left over) is dropped after the local write verifies.
-          const writeResult = writeLocalPrivateProject(normalizedProject);
+          const writeResult = localStateModule.writeLocalPrivateProject(normalizedProject);
           if (!writeResult.ok) {
             throw new Error(writeResult.error || "私有项目写入本地数据目录失败。");
           }
@@ -560,7 +580,7 @@ function mutateStoredProject(projectId, mutateProject) {
       }
     }
   } catch (error) {
-    logStorageError("mutate project", error);
+    gitModule.logStorageError("mutate project", error);
     throw error;
   }
   return null;
@@ -737,7 +757,7 @@ function mergeStoredProjectCatalogChange(baseProject, nextProject, currentProjec
 function writeStoredProjectCatalogEntry(project, baseProject, fallbackIndex) {
   for (let attempt = 0; attempt < projectDocumentMutationMaxAttempts; attempt += 1) {
     const currentDocument = readCurrentProjectDocument(project.id);
-    const currentLocalProject = readLocalPrivateProject(project.id);
+    const currentLocalProject = localStateModule.readLocalPrivateProject(project.id);
     const currentProject = currentLocalProject
       ? toStoredProject(currentLocalProject, fallbackIndex)
       : currentDocument?.project && storedProjectVisibility(currentDocument.project) !== "private"
@@ -821,7 +841,7 @@ function writeStoredProjects(projects, options = {}) {
         .filter((document) => document?.project?.id && storedProjectVisibility(document.project) !== "private")
         .map((document, index) => [document.project.id, toStoredProject(document.project, index)]),
     );
-    readLocalPrivateProjects().forEach((project) => existingProjectsById.set(project.id, toStoredProject(project)));
+    localStateModule.readLocalPrivateProjects().forEach((project) => existingProjectsById.set(project.id, toStoredProject(project)));
 
     const savedProjects = normalizedProjects.map((project, index) => {
       const baseProject = hasBaseProjects
@@ -840,13 +860,13 @@ function writeStoredProjects(projects, options = {}) {
         if (readCurrentProjectDocument(projectId)) {
           removeStoredProjectDocument(projectId);
         }
-        const removed = removeLocalPrivateProject(projectId);
+        const removed = localStateModule.removeLocalPrivateProject(projectId);
         if (!removed.ok) throw new Error(removed.error || `项目 ${projectId} 的本地私有副本删除失败。`);
       }
     });
     return savedProjects;
   } catch (error) {
-    logStorageError("save projects", error);
+    gitModule.logStorageError("save projects", error);
     throw error;
   }
 }
@@ -1093,24 +1113,41 @@ function runFileApplicationCommand(executable, args, options = {}) {
   });
 }
 
-function windowsFileApplicationArgs(targetPath, applicationId) {
-  const source = fs.readFileSync(path.join(preloadModuleRoot, "open-with-windows.ps1"), "utf8");
-  const quoteArgument = (value) => `'${String(value).replace(/'/g, "''")}'`;
-  const command = `& {\n${source}\n} ${quoteArgument(targetPath)} ${quoteArgument(applicationId || "")}`;
+function windowsFileApplicationArgs(scriptPath, targetPath, applicationId) {
+  // The name:value form keeps application IDs that start with a dash bound as data.
   return [
     "-NoProfile",
     "-NonInteractive",
     "-STA",
-    "-ExecutionPolicy",
-    "Bypass",
-    "-EncodedCommand",
-    Buffer.from(command, "utf16le").toString("base64"),
+    "-File",
+    scriptPath,
+    "-FilePath",
+    targetPath,
+    ...(applicationId ? [`-ApplicationId:${applicationId}`] : []),
   ];
+}
+
+async function runWindowsFileApplicationCommand(targetPath, applicationId, options) {
+  // PowerShell needs a native filesystem path even when preload runs from an ASAR.
+  const script = fs.readFileSync(path.join(__dirname, "open-with-windows.ps1"));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "utools-open-with-"));
+  const scriptPath = path.join(directory, "open-with-windows.ps1");
+  try {
+    fs.writeFileSync(scriptPath, script, { flag: "wx", mode: 0o600 });
+    const args = windowsFileApplicationArgs(scriptPath, targetPath, applicationId);
+    return await runFileApplicationCommand("powershell.exe", args, options);
+  } finally {
+    try {
+      fs.rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      console.warn("[utools-project-launch] failed to clean temporary Open With script", error?.code);
+    }
+  }
 }
 
 async function listFileApplications(targetPath) {
   if (process.platform === "win32") {
-    const output = await runFileApplicationCommand("powershell.exe", windowsFileApplicationArgs(targetPath), {
+    const output = await runWindowsFileApplicationCommand(targetPath, undefined, {
       timeout: 15000,
     });
     return JSON.parse(output.trim() || "[]");
@@ -1226,7 +1263,7 @@ async function openProjectFileWith(projectPath, relativePath, applicationId) {
 
   if (applicationId) {
     if (process.platform === "win32") {
-      await runFileApplicationCommand("powershell.exe", windowsFileApplicationArgs(targetPath, applicationId));
+      await runWindowsFileApplicationCommand(targetPath, applicationId);
       return;
     }
     const applications = await listFileApplications(targetPath);
@@ -1388,3 +1425,35 @@ function writeProjectFile(projectPath, relativePath, content) {
   fs.writeFileSync(resolved.targetPath, String(content), "utf8");
   return { path: resolved.targetPath, relativePath: resolved.relativePath, savedAt: new Date().toISOString() };
 }
+
+Object.assign(module.exports, {
+  createProjectEntry,
+  createStoredProjectDocument,
+  deleteProjectEntry,
+  discoverProjectScripts,
+  listProjectFileApplications,
+  listProjectFiles,
+  mutateStoredProject,
+  openPath,
+  openProjectFileWith,
+  pathExists,
+  putProjectDocument,
+  readCanonicalStoredProject,
+  readCurrentProjectDocument,
+  readPackageScripts,
+  readPersistedProject,
+  readProjectDocs,
+  readProjectFile,
+  readProjects,
+  removeStoredProjectDocument,
+  renameProjectEntry,
+  resolveProjectChild,
+  searchProjectFiles,
+  showProjectEntryInFolder,
+  storedValueEquals,
+  toPlainJson,
+  toStoredProject,
+  writeProjectFile,
+  writeStoredProject,
+  writeStoredProjects,
+});

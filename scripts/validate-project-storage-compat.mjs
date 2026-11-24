@@ -5,11 +5,23 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import { createPreloadLoader } from "./helpers/load-preload.mjs";
+
+const serviceProbes = {
+  "project-launch-service.js": `
+    const matchesProcess = projectLaunchServiceProcessMatchesAsync;
+    const requestService = requestProjectLaunchService;
+    projectLaunchServiceProcessMatchesAsync = (...args) =>
+      (globalThis.projectLaunchServiceProcessMatchesAsync ?? matchesProcess)(...args);
+    requestProjectLaunchService = (...args) =>
+      (globalThis.requestProjectLaunchService ?? requestService)(...args);
+    module.exports.projectLaunchServiceProcessMatchesAsync = projectLaunchServiceProcessMatchesAsync;
+    module.exports.requestProjectLaunchService = requestProjectLaunchService;
+  `,
+};
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const preloadSource = fs.readFileSync(path.join(repoRoot, "public", "preload.js"), "utf8");
 const pluginConfig = JSON.parse(fs.readFileSync(path.join(repoRoot, "public", "plugin.json"), "utf8"));
 const storageKey = "utools-project-launch.projects.v1";
 const projectDocPrefix = "utools-project-launch/project/";
@@ -234,7 +246,7 @@ function createBridge({
   };
   sandbox.globalThis = sandbox;
 
-  vm.runInNewContext(preloadSource, sandbox, { filename: "public/preload.js" });
+  createPreloadLoader(sandbox, sandbox.require, serviceProbes)();
 
   return {
     bridge: sandbox.window.projectBridge,

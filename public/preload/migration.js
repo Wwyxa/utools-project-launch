@@ -1,3 +1,71 @@
+const {
+  crypto,
+  fs,
+  localDataDirectoryEnvOverride,
+  migrateEditorPreferences,
+  normalizeAiPreferences,
+  normalizeConfiguredDirectory,
+  normalizeEnvironmentPreferences,
+  normalizeExternalApplicationPreferences,
+  normalizeTerminalPreferences,
+  os,
+  path,
+  pluginLocalDataDirectory,
+  pluginV8Capabilities,
+  projectDocPrefix,
+  projectLaunchServiceProtocolVersion,
+  projectLaunchServiceStartupTimeoutMs,
+  readJsonFile,
+  storageKey,
+  writeJsonFileAtomic,
+} = require("./foundation.js");
+const {
+  privateProjectFilePath,
+  readLocalPrivateProject,
+  readLocalState,
+  readLocalStatePreference,
+  saveLocalStatePreference,
+  writeLocalPrivateProject,
+} = require("./local-state.js");
+const {
+  normalizeProjectDetailsTabOrder,
+  normalizeProjectLaunchServicePreferences,
+  normalizeUiPreferences,
+  projectDetailsTabIds,
+  saveProjectLaunchServicePreferences,
+} = require("./preferences.js");
+const {
+  projectLaunchServiceProcessMatchesAsync,
+  projectLaunchServiceResponseError,
+  projectLaunchServiceTarget,
+  readProjectLaunchServiceDiscovery,
+  readProjectLaunchServiceToken,
+  requestProjectLaunchService,
+  requestProjectLaunchServiceHealth,
+  serviceRunCount,
+} = require("./project-launch-service.js");
+const {
+  createStoredProjectDocument,
+  putProjectDocument,
+  readCanonicalStoredProject,
+  readCurrentProjectDocument,
+  readPersistedProject,
+  readProjectDocs,
+  removeStoredProjectDocument,
+  storedValueEquals,
+  toPlainJson,
+  toStoredProject,
+} = require("./projects.js");
+const {
+  runtimeRecordIsActive,
+  runtimeRecordPath,
+  runtimeRecordReadJsonAsync,
+  runtimeRecordsDirectory,
+  validateRuntimeRecordMetadata,
+  validateRuntimeRecordPolicy,
+  withRuntimeRecordMaintenance,
+} = require("./runtime-records.js");
+
 // uTools v8 startup gate and one-time storage migration.
 //
 // Migration moves every device-scoped payload out of the syncing database and
@@ -1027,3 +1095,19 @@ function readMigrationSummary() {
   const ledger = readMigrationLedger();
   return ledger ? migrationProgressSnapshot(ledger) : null;
 }
+
+Object.assign(module.exports, {
+  abandonMigration,
+  deferMigration,
+  guardProjectLaunchServiceForMigration,
+  legacyPluginDataDirectory,
+  migrationPreferenceKeys,
+  migrationProgressSnapshot,
+  preflightStartup,
+  readLegacyDbStorageValue,
+  readLegacyStoredProjects,
+  readMigrationLedger,
+  readMigrationSummary,
+  runMigration,
+  stopMigrationService,
+});

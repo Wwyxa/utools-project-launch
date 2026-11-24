@@ -1,7 +1,32 @@
+const { normalizeAiBaseUrl } = require("./ai.js");
+const { projectLaunchServiceIsRunning } = require("./data-tools.js");
+const { activeProcesses, crypto, fs, normalizeAiPreferences, os, path, pluginLocalDataDirectory } = require("./foundation.js");
+const {
+  hasLocalDataDirectory,
+  localStatePreferenceSections,
+  normalizeLocalState,
+  readLocalState,
+  writeLocalState,
+} = require("./local-state.js");
+const {
+  readProjects,
+  storedValueEquals,
+  toPlainJson,
+  toStoredProject,
+  writeStoredProjects,
+} = require("./projects.js");
+const {
+  readRuntimeRecordPolicy,
+  updateRuntimeRecordRetention,
+  validateRuntimeRecordPolicy,
+} = require("./runtime-records.js");
+
 const backupDocumentPrefix = "utools-project-launch/backup/";
 const backupAttachmentPrefix = "utools-project-launch/backup-content/";
 const backupMaximumBytes = 64 * 1024 * 1024;
-const backupAttachmentMaximumBytes = 10_000_000;
+const backupLimits = Object.freeze({ entries: 20, perBackupBytes: 10_000_000, totalBytes: 50_000_000 });
+const backupCapacityHelp = "请选择旧备份删除后重试，或导出本地备份。";
+const backupPullPendingMessage = "uTools 正在拉取同步数据，请等待完成后重试，或导出本地备份。";
 let preparedBackup = null;
 let backupOperationBusy = false;
 
@@ -100,6 +125,16 @@ function backupSummary(payload, bytes) {
   };
 }
 
+function redactBackupCredentials(localState) {
+  const preferences = { ...localState.preferences };
+  delete preferences.githubAuth;
+  if (backupObject(preferences.ai)) {
+    preferences.ai = { ...preferences.ai };
+    delete preferences.ai.apiKey;
+  }
+  return { ...localState, preferences };
+}
+
 function collectBackupPayload() {
   const projects = readProjects().map((project, index) => {
     const stored = toStoredProject(project, index);
@@ -122,7 +157,8 @@ function collectBackupPayload() {
 }
 
 function encodeBackup(payload) {
-  const raw = Buffer.from(JSON.stringify(validateBackupPayload(payload)), "utf8");
+  const validated = validateBackupPayload(payload);
+  const raw = Buffer.from(JSON.stringify({ ...validated, localState: redactBackupCredentials(validated.localState) }), "utf8");
   if (raw.length > backupMaximumBytes) throw new Error("备份原始数据超过 64 MB，请先精简数据。");
   return require("node:zlib").gzipSync(raw);
 }
@@ -153,6 +189,41 @@ async function withBackupOperation(operation) {
   }
 }
 
+function withCloudBackupWrite(operation) {
+  const localDirectory = pluginLocalDataDirectory();
+  if (!localDirectory) throw new Error("插件本地数据目录不可用，无法保存或删除 uTools 备份。");
+  const lockDirectory = path.join(localDirectory, "backup-write-locks");
+  fs.mkdirSync(lockDirectory, { recursive: true, mode: 0o700 });
+  // Each writer publishes its own claim before checking for other writers.
+  // Unique paths let a retry clear dead processes' claims without stealing a live lock.
+  const claim = fs.mkdtempSync(path.join(lockDirectory, `${process.pid}-`));
+  try {
+    for (const entry of fs.readdirSync(lockDirectory)) {
+      const other = path.join(lockDirectory, entry);
+      const pid = Number(/^(\d+)-[A-Za-z0-9]+$/.exec(entry)?.[1]);
+      if (other === claim || !Number.isSafeInteger(pid) || pid <= 0) continue;
+      if (pid !== process.pid) {
+        try {
+          process.kill(pid, 0);
+        } catch (error) {
+          if (error.code === "ESRCH") {
+            try {
+              fs.rmdirSync(other);
+            } catch (removeError) {
+              if (removeError.code !== "ENOENT") throw removeError;
+            }
+            continue;
+          }
+        }
+      }
+      if (fs.existsSync(other)) throw new Error("本机另一项 uTools 备份操作正在进行，请稍后重试。");
+    }
+    return operation(backupDb());
+  } finally {
+    fs.rmSync(claim, { force: true, recursive: true });
+  }
+}
+
 function backupDb() {
   const db = window.utools?.db;
   if (!db?.put || !db?.get || !db?.allDocs || !db?.postAttachment || !db?.getAttachment || !db?.remove) {
@@ -179,7 +250,8 @@ function validateBackupDocument(document) {
     document.attachmentId !== `${backupAttachmentPrefix}${document._id.slice(backupDocumentPrefix.length)}` ||
     !Number.isSafeInteger(document.summary.bytes) ||
     document.summary.bytes < 1 ||
-    document.summary.bytes > backupAttachmentMaximumBytes ||
+    document.summary.bytes > backupMaximumBytes * 2 ||
+    typeof document.sha256 !== "string" ||
     !/^[a-f0-9]{64}$/.test(document.sha256)
   ) {
     throw new Error("备份记录无效。");
@@ -187,43 +259,84 @@ function validateBackupDocument(document) {
   return document;
 }
 
-function readBackupDocument(id) {
+function readBackupDocument(db, id) {
   if (typeof id !== "string" || !id.startsWith(backupDocumentPrefix)) throw new Error("备份记录无效。");
-  const document = backupDb().get(id);
+  const document = db.get(id);
   if (!document) throw new Error("备份不存在或尚未同步到本机，请刷新后重试。");
   return validateBackupDocument(document);
 }
 
-function readBackupBytes(document) {
-  const attachment = backupDb().getAttachment(document.attachmentId);
+function readBackupBytes(db, document) {
+  const attachment = db.getAttachment(document.attachmentId);
   if (!attachment) throw new Error("备份内容尚未同步完整，请等待 uTools 同步完成后重试。");
-  if (attachment.length > backupAttachmentMaximumBytes) throw new Error("备份内容超出大小限制。");
-  const bytes = Buffer.from(attachment);
+  if (attachment.byteLength > backupMaximumBytes * 2) throw new Error("备份文件过大。");
   if (
-    bytes.length !== document.summary.bytes ||
-    crypto.createHash("sha256").update(bytes).digest("hex") !== document.sha256
+    attachment.byteLength !== document.summary.bytes ||
+    crypto.createHash("sha256").update(attachment).digest("hex") !== document.sha256
   ) {
     throw new Error("备份内容校验失败，请等待同步完成后重试。");
   }
-  return bytes;
+  return Buffer.from(attachment);
+}
+
+function readBackupSyncState(db) {
+  return db.replicateStateFromCloud?.() ?? null;
+}
+
+function backupEntryId(value, prefix) {
+  return typeof value === "string" && value.startsWith(prefix) && value.length > prefix.length
+    ? value.slice(prefix.length)
+    : null;
+}
+
+function readBackupInventory(db) {
+  const documents = db.allDocs(backupDocumentPrefix);
+  const attachments = db.allDocs(backupAttachmentPrefix);
+  if (!Array.isArray(documents) || !Array.isArray(attachments)) throw new Error("无法读取 uTools 备份列表。");
+  const metadata = new Map();
+  const keys = new Set();
+  for (const document of documents) {
+    const key = backupEntryId(document?._id, backupDocumentPrefix);
+    if (key !== null) {
+      keys.add(key);
+      metadata.set(key, document);
+    }
+  }
+  for (const attachment of attachments) {
+    const key = backupEntryId(attachment?._id, backupAttachmentPrefix);
+    if (key !== null) keys.add(key);
+  }
+  const entries = [];
+  let totalBytes = 0;
+  for (const key of keys) {
+    const document = metadata.get(key);
+    const attachment = db.getAttachment(`${backupAttachmentPrefix}${key}`);
+    const bytes = attachment?.byteLength ?? 0;
+    totalBytes += bytes;
+    let summary = null;
+    try {
+      if (document) summary = validateBackupDocument(document).summary;
+    } catch {
+      // Keep incomplete and invalid records visible so the user can delete them.
+    }
+    entries.push({
+      id: `${backupDocumentPrefix}${key}`,
+      name: (typeof document?.name === "string" && document.name) || (document ? "备份" : "未配对的备份附件"),
+      summary: summary && { createdAt: summary.createdAt, source: summary.source, projectCount: summary.projectCount },
+      bytes,
+      complete: Boolean(summary && document.complete && bytes === summary.bytes),
+    });
+  }
+  entries.sort((left, right) => (right.summary?.createdAt || "").localeCompare(left.summary?.createdAt || ""));
+  return { entries, usage: { entries: entries.length, totalBytes }, limits: backupLimits };
 }
 
 async function listBackups() {
   const db = backupDb();
-  const documents = db.allDocs(backupDocumentPrefix);
-  if (!Array.isArray(documents)) throw new Error("无法读取 uTools 备份列表。");
-  const entries = documents
-    .map((document) => {
-      validateBackupDocument(document);
-      return {
-        id: document._id,
-        name: document.name || "备份",
-        ...document.summary,
-        complete: document.complete === true,
-      };
-    })
-    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-  return { entries, syncState: db.replicateStateFromCloud?.() ?? null };
+  const initialSyncState = readBackupSyncState(db);
+  const inventory = readBackupInventory(db);
+  const finalSyncState = readBackupSyncState(db);
+  return { ...inventory, syncState: initialSyncState === 1 ? 1 : finalSyncState };
 }
 
 async function saveBackupFile(bytes, name) {
@@ -245,6 +358,51 @@ async function saveBackupFile(bytes, name) {
   return { path: targetPath };
 }
 
+function checkCloudBackupCapacity(db, bytes) {
+  if (bytes > backupLimits.perBackupBytes) {
+    throw new Error("此备份压缩后超过 10 MB，请导出本地备份。");
+  }
+  if (readBackupSyncState(db) === 1) throw new Error(backupPullPendingMessage);
+  const { usage } = readBackupInventory(db);
+  if (readBackupSyncState(db) === 1) throw new Error(backupPullPendingMessage);
+  if (usage.entries >= backupLimits.entries) {
+    throw new Error(`uTools 备份已达 ${backupLimits.entries} 份上限。${backupCapacityHelp}`);
+  }
+  if (usage.totalBytes + bytes > backupLimits.totalBytes) {
+    throw new Error(`保存后将超过 uTools 备份的 50 MB 压缩总量上限。${backupCapacityHelp}`);
+  }
+}
+
+function writeCloudBackup(db, payload, bytes, name) {
+  const key = crypto.randomBytes(12).toString("hex");
+  const document = {
+    _id: `${backupDocumentPrefix}${key}`,
+    version: 1,
+    name,
+    summary: backupSummary(payload, bytes.length),
+    attachmentId: `${backupAttachmentPrefix}${key}`,
+    sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
+    complete: false,
+  };
+  checkCloudBackupCapacity(db, bytes.length);
+  const initial = db.put(document);
+  if (initial?.ok !== true) throw new Error("备份记录创建失败，请刷新列表后重试，或导出本地备份。");
+  try {
+    if (readBackupSyncState(db) === 1) throw new Error("uTools 开始拉取同步数据，请等待同步完成。");
+    const result = db.postAttachment(document.attachmentId, bytes, "application/octet-stream");
+    if (result?.ok !== true) throw new Error("备份内容保存失败，请检查 uTools 账号同步空间。");
+    readBackupBytes(db, document);
+    if (db.put({ ...document, _rev: initial.rev, complete: true })?.ok !== true) {
+      throw new Error("无法将备份标记为已完成。");
+    }
+    const verified = readBackupDocument(db, document._id);
+    if (!verified.complete || verified.sha256 !== document.sha256) throw new Error("备份记录回读校验失败。");
+  } catch (error) {
+    throw new Error(`${error.message || error}请刷新列表并检查此次备份，可删除未完成的记录后重试，或导出本地备份。`);
+  }
+  return { id: document._id };
+}
+
 async function createBackup(options) {
   return withBackupOperation(async () => {
     if (!backupObject(options) || !["local", "utools"].includes(options.destination)) throw new Error("备份参数无效。");
@@ -252,30 +410,7 @@ async function createBackup(options) {
     const bytes = encodeBackup(payload);
     const name = `备份-${payload.createdAt.slice(0, 10)}`;
     if (options.destination === "local") return saveBackupFile(bytes, name);
-    if (bytes.length > backupAttachmentMaximumBytes)
-      throw new Error("备份文件超过 uTools 单附件 10 MB 限制，请改用本地导出。");
-    const db = backupDb();
-    const key = crypto.randomBytes(12).toString("hex");
-    const document = {
-      _id: `${backupDocumentPrefix}${key}`,
-      version: 1,
-      name,
-      summary: backupSummary(payload, bytes.length),
-      attachmentId: `${backupAttachmentPrefix}${key}`,
-      sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
-      complete: false,
-    };
-    const initial = db.put(document);
-    if (initial?.ok !== true) throw new Error("备份记录创建失败，未保存备份内容。");
-    document._rev = initial.rev;
-    const result = db.postAttachment(document.attachmentId, bytes, "application/octet-stream");
-    if (result?.ok !== true) throw new Error("备份内容保存失败，可在备份列表中删除未完成的备份。");
-    readBackupBytes(document);
-    document.complete = true;
-    if (db.put(document)?.ok !== true) throw new Error("备份未完成，可在备份列表中删除后重试。");
-    const verified = readBackupDocument(document._id);
-    if (!verified.complete || verified.sha256 !== document.sha256) throw new Error("备份记录保存后的回读校验失败。");
-    return { id: document._id };
+    return withCloudBackupWrite((db) => writeCloudBackup(db, payload, bytes, name));
   });
 }
 
@@ -284,9 +419,10 @@ async function prepareBackup(options) {
     preparedBackup = null;
     let bytes;
     if (options?.source === "utools") {
-      const document = readBackupDocument(options.id);
+      const db = backupDb();
+      const document = readBackupDocument(db, options.id);
       if (!document.complete) throw new Error("备份尚未完成或仍在同步，请稍后重试。");
-      bytes = readBackupBytes(document);
+      bytes = readBackupBytes(db, document);
     } else if (options?.source === "local") {
       const selected = await window.utools?.showOpenDialog?.({
         title: "导入备份",
@@ -301,34 +437,46 @@ async function prepareBackup(options) {
       throw new Error("备份来源无效。");
     }
     const payload = decodeBackup(bytes);
-    preparedBackup = payload;
+    preparedBackup = { ...payload, localState: redactBackupCredentials(payload.localState) };
     return { summary: backupSummary(payload, bytes.length) };
   });
 }
 
 async function exportCloudBackup(id) {
   return withBackupOperation(async () => {
-    const document = readBackupDocument(id);
+    const db = backupDb();
+    const document = readBackupDocument(db, id);
     if (!document.complete) throw new Error("备份尚未完成，无法导出。");
-    return saveBackupFile(readBackupBytes(document), document.name || "备份");
+    const payload = decodeBackup(readBackupBytes(db, document));
+    return saveBackupFile(encodeBackup(payload), document.name || "备份");
   });
 }
 
-async function deleteBackup(id) {
-  return withBackupOperation(async () => {
-    const db = backupDb();
-    if (db.replicateStateFromCloud?.() === 1) throw new Error("正在拉取同步数据，请稍后删除备份。");
-    const document = readBackupDocument(id);
-    document.complete = false;
-    const marked = db.put(document);
+function removeCloudBackup(db, id) {
+  const key = backupEntryId(id, backupDocumentPrefix);
+  if (key === null) throw new Error("备份记录无效。");
+  const syncMessage = "uTools 正在拉取同步数据，请等待完成后重试删除。";
+  if (readBackupSyncState(db) === 1) throw new Error(syncMessage);
+  const attachmentId = `${backupAttachmentPrefix}${key}`;
+  let document = db.get(id);
+  const attachment = db.get(attachmentId) || (db.getAttachment(attachmentId) ? attachmentId : null);
+  if (readBackupSyncState(db) === 1) throw new Error(syncMessage);
+  if (document?.complete === true) {
+    const marked = db.put({ ...document, complete: false });
     if (marked?.ok !== true) throw new Error("无法标记待删除备份，请刷新后重试。");
-    document._rev = marked.rev;
-    if (db.get(document.attachmentId) && db.remove(document.attachmentId)?.ok !== true) {
-      throw new Error("备份内容删除失败，已保留列表记录，请重试删除。");
-    }
-    if (db.remove(document)?.ok !== true) throw new Error("备份内容已删除，列表记录删除失败，请重试删除。");
-    return { ok: true };
-  });
+    document = { ...document, _rev: marked.rev, complete: false };
+  }
+  if (attachment && db.remove(attachment)?.ok !== true) {
+    throw new Error("备份内容删除失败，请刷新后重试删除。");
+  }
+  if (document && db.remove(document)?.ok !== true) {
+    throw new Error("备份列表记录删除失败，请刷新后重试删除。");
+  }
+  return { ok: true };
+}
+
+async function deleteBackup(id) {
+  return withBackupOperation(() => withCloudBackupWrite((db) => removeCloudBackup(db, id)));
 }
 
 async function restoreBackup(options) {
@@ -360,7 +508,20 @@ async function restoreBackup(options) {
     fs.writeFileSync(recoveryPath, encodeBackup(before), { flag: "wx", mode: 0o600 });
     const nextState = toPlainJson(before.localState);
     if (options.configuration) {
+      const currentPreferences = nextState.preferences;
       nextState.preferences = toPlainJson(payload.localState.preferences);
+      if (backupObject(currentPreferences.githubAuth)) {
+        nextState.preferences.githubAuth = currentPreferences.githubAuth;
+      }
+      if (currentPreferences.ai?.apiKey) {
+        const currentAi = normalizeAiPreferences(currentPreferences.ai);
+        const restoredAi = normalizeAiPreferences(nextState.preferences.ai);
+        const sameEndpoint = currentAi.provider === restoredAi.provider &&
+          normalizeAiBaseUrl(currentAi) === normalizeAiBaseUrl(restoredAi);
+        nextState.preferences.ai = sameEndpoint
+          ? { ...nextState.preferences.ai, apiKey: currentAi.apiKey }
+          : currentPreferences.ai;
+      }
       nextState.workspace = toPlainJson(payload.localState.workspace);
       nextState.preferences.projectLaunchService = { enabled: false };
     }
@@ -429,3 +590,12 @@ async function restoreBackup(options) {
     return { ok: true, recoveryPath };
   });
 }
+
+Object.assign(module.exports, {
+  createBackup,
+  deleteBackup,
+  exportCloudBackup,
+  listBackups,
+  prepareBackup,
+  restoreBackup,
+});

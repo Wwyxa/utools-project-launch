@@ -1,3 +1,6 @@
+const { TextDecoder, normalizeAiPreferences } = require("./foundation.js");
+const { readAiPreferences } = require("./preferences.js");
+
 function normalizeAiModelCollection(models, providerHint) {
   return Array.isArray(models)
     ? models
@@ -369,3 +372,10 @@ async function analyzeWithAiStream(payload, onChunk, onDone) {
   }
 }
 
+Object.assign(module.exports, {
+  analyzeWithAi,
+  analyzeWithAiStream,
+  listAiModels,
+  normalizeAiBaseUrl,
+  testAiConnection,
+});

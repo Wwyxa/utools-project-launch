@@ -12,11 +12,16 @@ function loadScript<Exports>(file: string, imports: Record<string, unknown>, glo
   const script = file.endsWith(".vue") ? parse(source).descriptor.scriptSetup?.content : source;
   if (!script) throw new Error(`Missing script: ${file}`);
   const exports = {};
+  const dependencies: Record<string, unknown> = {
+    './foundation.js': globals,
+    './migration.js': globals,
+    ...imports,
+  };
   runInNewContext(
     transpileModule(`${script}\n${extra}`, {
       compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 },
     }).outputText,
-    { exports, require: (name: string) => imports[name] ?? {}, defineEmits: () => vi.fn(), ...globals },
+    { exports, module: { exports }, require: (name: string) => dependencies[name] ?? {}, defineEmits: () => vi.fn(), ...globals },
   );
   return exports as Exports;
 }

@@ -1,3 +1,13 @@
+const {
+  crypto,
+  fs,
+  path,
+  pluginLocalDataDirectory,
+  readJsonFile,
+  writeJsonFileAtomic,
+} = require("./foundation.js");
+const projectsModule = require("./projects.js");
+
 // local-state.v1.json adapter.
 //
 // Everything that must stay on the current device (device configuration,
@@ -7,6 +17,7 @@
 // the whole file; readers normalize through the shared preload normalizers.
 
 const localStateFileName = "local-state.v1.json";
+const localStateFileMode = 0o600;
 const localStateSchemaVersion = 1;
 const privateProjectsDirectoryName = "projects";
 const localStatePreferenceSections = new Set([
@@ -93,8 +104,28 @@ function normalizeLocalState(value) {
   };
 }
 
+function tightenLocalStatePermissions(filePath) {
+  if (process.platform === "win32") return;
+  try {
+    const stats = fs.lstatSync(filePath);
+    if (!stats.isFile() || (stats.mode & 0o7777) === localStateFileMode) return;
+    const descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      if (fs.fstatSync(descriptor).isFile()) fs.fchmodSync(descriptor, localStateFileMode);
+    } finally {
+      fs.closeSync(descriptor);
+    }
+  } catch {
+    // Missing and read-only files remain readable through the normal adapter.
+  }
+}
+
 function readLocalState() {
-  const stored = readJsonFile(localStateFilePath());
+  const directory = pluginLocalDataDirectory();
+  if (!directory) return defaultLocalState();
+  const filePath = path.join(directory, localStateFileName);
+  tightenLocalStatePermissions(filePath);
+  const stored = readJsonFile(filePath);
   if (!stored || typeof stored !== "object") {
     return defaultLocalState();
   }
@@ -113,7 +144,7 @@ function writeLocalState(state) {
     return localDataDirectoryUnavailableError();
   }
   try {
-    writeJsonFileAtomic(localStateFilePath(), normalizeLocalState(state));
+    writeJsonFileAtomic(localStateFilePath(), normalizeLocalState(state), { mode: localStateFileMode });
     return { ok: true };
   } catch (error) {
     return localStateWriteError(error);
@@ -124,7 +155,7 @@ function writeLocalState(state) {
 // JSON copy and returns the next state; failures leave the file untouched.
 function updateLocalState(mutate) {
   try {
-    const nextState = mutate(toPlainJson(readLocalState()));
+    const nextState = mutate(projectsModule.toPlainJson(readLocalState()));
     if (!nextState || typeof nextState !== "object") {
       return { ok: false, error: "本地状态更新函数无效。" };
     }
@@ -312,12 +343,12 @@ function writeLocalPrivateProject(project) {
     return { ok: false, error: "私有项目数据无效，无法写入本地项目文件。" };
   }
   try {
-    writeJsonFileAtomic(filePath, privateProjectFileEnvelope(toPlainJson(project)));
+    writeJsonFileAtomic(filePath, privateProjectFileEnvelope(projectsModule.toPlainJson(project)));
   } catch (error) {
     return localStateWriteError(error);
   }
   const verified = readLocalPrivateProject(project.id);
-  if (!verified || !storedValueEquals(verified, toPlainJson(project))) {
+  if (!verified || !projectsModule.storedValueEquals(verified, projectsModule.toPlainJson(project))) {
     return { ok: false, error: `私有项目 ${project.id} 写入后校验失败。` };
   }
   return { ok: true, path: filePath };
@@ -337,3 +368,26 @@ function removeLocalPrivateProject(projectId) {
     return localStateWriteError(error);
   }
 }
+
+Object.assign(module.exports, {
+  defaultLocalState,
+  hasLocalDataDirectory,
+  localStatePreferenceSections,
+  localStateWriteError,
+  normalizeLocalState,
+  privateProjectFilePath,
+  privateProjectsDirectory,
+  readLocalPrivateProject,
+  readLocalPrivateProjects,
+  readLocalState,
+  readLocalStatePreference,
+  readLocalWorkspaceState,
+  readProjectEnvironmentOverride,
+  removeLocalPrivateProject,
+  saveLocalStatePreference,
+  saveLocalWorkspaceState,
+  saveProjectEnvironmentOverride,
+  updateLocalState,
+  writeLocalPrivateProject,
+  writeLocalState,
+});

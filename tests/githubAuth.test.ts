@@ -1,150 +1,148 @@
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
-import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import type { GithubAuthOperationResult, GithubAuthStatus } from '../src/types';
 
 const manualToken = `ghp_${'m'.repeat(36)}`;
-const envToken = `gho_${'e'.repeat(36)}`;
-const hostsToken = `gho_${'h'.repeat(36)}`;
-const appDataHostsPath = path.join('/appdata', 'GitHub CLI', 'hosts.yml');
+const cliToken = `gho_${'c'.repeat(36)}`;
+const userUrl = 'https://api.github.com/user';
+const userResponse = () => Response.json({ login: 'fixture-user' });
 
+type Preference = { schemaVersion: 1; personalAccessToken: string; source?: 'manual' | 'gh' | null };
+type TokenSnapshot = { token: string; source: 'manual' | 'gh'; revision: number };
 type LoadedGithubAuth = {
-  parseGithubCliHostsToken: (content: string) => string | null;
-  resolveGithubToken: () => Promise<{ token: string; source: 'manual' | 'gh' } | null>;
-  markGithubTokenRejected: (token: string) => void;
-  invalidateGithubTokenCache: (clearRejectedTokens?: boolean) => void;
-  readGithubAuthStatus: () => Promise<{
-    configured: boolean;
-    source: string | null;
-    verified: boolean;
-    login: string | null;
-    avatarUrl: string | null;
-    error: string | null;
-    gh: { installed: boolean; version: string | null; credentialFound: boolean };
-  }>;
+  resolveGithubToken(): TokenSnapshot | null;
+  readGithubAuthStatus(): Promise<GithubAuthStatus>;
+  importGithubCliCredential(): Promise<GithubAuthOperationResult>;
+  clearGithubAuthCredential(): GithubAuthOperationResult;
+  fetchGithubApi(url: string, init: RequestInit, token?: string): Promise<Response>;
 };
 
-const loadGithubAuth = (options: {
-  hostsFiles?: Record<string, string>;
-  env?: Record<string, string | undefined>;
-  manualPersonalAccessToken?: string;
-} = {}) => {
-  const hostsFiles = options.hostsFiles ?? {};
-  const env: Record<string, string | undefined> = { ...(options.env ?? {}) };
-  let manualPersonalAccessToken = options.manualPersonalAccessToken ?? '';
-  let now = 1_000_000;
-  const fetchUser = vi.fn<
-    (url: string, init?: { headers: Record<string, string> }) => Promise<{
-      ok: boolean;
-      status?: number;
-      json: () => Promise<{ login?: string; avatar_url?: string }>;
-    }>
-  >(async () => ({ ok: true, json: async () => ({}) }));
-  const execFileMock = vi.fn<
-    (
-      file: string,
-      args: string[],
-      options: unknown,
-      callback: (error: Error | null, stdout: string) => void,
-    ) => void
-  >((_file, _args, _options, callback) => {
-    callback(new Error('spawn gh ENOENT'), '');
+type ExecCallback = (error: Error | null, stdout: string) => void;
+const loadGithubAuth = (initial?: Preference) => {
+  let current = initial;
+  let finishCommand: ExecCallback = () => { throw new Error('gh was never started'); };
+  const execFile = vi.fn((_file: string, _args: string[], _options: object, callback: ExecCallback) => {
+    finishCommand = callback;
   });
-  const readFileSyncCalls: string[] = [];
-  const fsMock = {
-    statSync: (targetPath: string) => {
-      const content = hostsFiles[targetPath];
-      if (content === undefined) throw new Error('ENOENT');
-      return { isFile: () => true, size: content.length };
-    },
-    readFileSync: (targetPath: string) => {
-      readFileSyncCalls.push(targetPath);
-      const content = hostsFiles[targetPath];
-      if (content === undefined) throw new Error('ENOENT');
-      return content;
-    },
+  const env = {
+    PATH: 'fixture-path',
+    GH_TOKEN: 'ignored-fixture',
+    GITHUB_TOKEN: 'ignored-fixture',
+    github_token: 'ignored-fixture',
+    GH_CONFIG_DIR: 'fixture-gh-directory',
   };
+  const readEnvironment = vi.fn(() => env);
+  const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => userResponse());
+  const save = vi.fn((_section: string, value: Preference, normalize: (value: Preference) => Preference) => {
+    current = normalize(value);
+    return { ok: true };
+  });
+  const module = { exports: {} };
   const context = createContext({
+    module,
+    require(name: string) {
+      if (name === './foundation.js') return { execFile };
+      if (name === './local-state.js') {
+        return {
+          readLocalStatePreference: (_section: string, normalize: (value: Preference) => Preference, defaults: () => Preference) =>
+            current ? normalize(current) : defaults(),
+          saveLocalStatePreference: save,
+        };
+      }
+      throw new Error(`Unexpected require: ${name}`);
+    },
+    process: { get env() { return readEnvironment(); } },
+    fetch: fetchMock,
     URL,
     AbortController,
     setTimeout,
     clearTimeout,
-    Date: { now: () => now, parse: Date.parse },
-    fetch: fetchUser,
-    fs: fsMock,
-    os: { homedir: () => '/home/tester' },
-    path,
-    process: { env, platform: 'win32' },
-    execFile: execFileMock,
-    readLocalStatePreference: (section: string) =>
-      section === 'githubAuth' ? { schemaVersion: 1, personalAccessToken: manualPersonalAccessToken } : {},
-    saveLocalStatePreference: (section: string, value: unknown) => {
-      manualPersonalAccessToken = (value as { personalAccessToken: string }).personalAccessToken;
-      return { ok: true };
-    },
   });
   runInContext(readFileSync('public/preload/github-auth.js', 'utf8'), context);
-  const load = (name: string) => runInContext(name, context) as LoadedGithubAuth[keyof LoadedGithubAuth];
   return {
-    githubAuth: {
-      parseGithubCliHostsToken: load('parseGithubCliHostsToken') as LoadedGithubAuth['parseGithubCliHostsToken'],
-      resolveGithubToken: load('resolveGithubToken') as LoadedGithubAuth['resolveGithubToken'],
-      markGithubTokenRejected: load('markGithubTokenRejected') as LoadedGithubAuth['markGithubTokenRejected'],
-      invalidateGithubTokenCache: load(
-        'invalidateGithubTokenCache',
-      ) as LoadedGithubAuth['invalidateGithubTokenCache'],
-      readGithubAuthStatus: load('readGithubAuthStatus') as LoadedGithubAuth['readGithubAuthStatus'],
-    },
-    fetchUser,
-    execFileMock,
-    readFileSyncCalls,
-    setManualToken: (token: string) => {
-      manualPersonalAccessToken = token;
-    },
-    setEnv: (key: string, value: string | undefined) => {
-      env[key] = value;
-    },
+    auth: module.exports as LoadedGithubAuth,
+    execFile,
+    readEnvironment,
+    fetchMock,
+    save,
+    finishGh: (token = cliToken, error: Error | null = null) => finishCommand(error, `${token}\n`),
   };
 };
 
-describe('resolveGithubToken layering', () => {
-  it('prefers the manual PAT, then GH_TOKEN, then the gh hosts.yml file', async () => {
-    const { githubAuth, setEnv, setManualToken, readFileSyncCalls, execFileMock } = loadGithubAuth({
-      hostsFiles: { [appDataHostsPath]: `github.com:\n    oauth_token: ${hostsToken}\n` },
-      env: { GH_TOKEN: envToken, APPDATA: '/appdata' },
-      manualPersonalAccessToken: manualToken,
-    });
-    await expect(githubAuth.resolveGithubToken()).resolves.toEqual({ token: manualToken, source: 'manual' });
-    setManualToken('');
-    githubAuth.invalidateGithubTokenCache();
-    await expect(githubAuth.resolveGithubToken()).resolves.toEqual({ token: envToken, source: 'gh' });
-    setEnv('GH_TOKEN', undefined);
-    githubAuth.invalidateGithubTokenCache();
-    await expect(githubAuth.resolveGithubToken()).resolves.toEqual({ token: hostsToken, source: 'gh' });
-    expect(readFileSyncCalls).toEqual([appDataHostsPath]);
-    expect(execFileMock).not.toHaveBeenCalled();
+const legacyPreference: Preference = { schemaVersion: 1, personalAccessToken: manualToken };
+
+function pendingVerification(fetchMock: ReturnType<typeof loadGithubAuth>['fetchMock']) {
+  let finish: (response: Response) => void = () => { throw new Error('Verification was never started'); };
+  fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  return (response: Response) => finish(response);
+}
+
+describe('plugin-scoped GitHub credentials', () => {
+  it('resolves only locally saved credentials and reads legacy PAT status without probing gh', async () => {
+    const empty = loadGithubAuth();
+    expect(empty.auth.resolveGithubToken()).toBeNull();
+    await expect(empty.auth.readGithubAuthStatus()).resolves.toMatchObject({ configured: false, source: null });
+    expect(empty.fetchMock).not.toHaveBeenCalled();
+    expect(empty.execFile).not.toHaveBeenCalled();
+    expect(empty.readEnvironment).not.toHaveBeenCalled();
+
+    const { auth, execFile, readEnvironment } = loadGithubAuth(legacyPreference);
+    expect(auth.resolveGithubToken()).toMatchObject({ token: manualToken, source: 'manual' });
+    const status = await auth.readGithubAuthStatus();
+    expect(status).toMatchObject({ source: 'manual', verified: true, login: 'fixture-user' });
+    expect(JSON.stringify(status)).not.toContain(manualToken);
+    expect(execFile).not.toHaveBeenCalled();
+    expect(readEnvironment).not.toHaveBeenCalled();
   });
 
-  it('skips rejected tokens and falls through to the next source', async () => {
-    const { githubAuth } = loadGithubAuth({
-      hostsFiles: { [appDataHostsPath]: `github.com:\n    oauth_token: ${hostsToken}\n` },
-      env: { GH_TOKEN: envToken, APPDATA: '/appdata' },
-      manualPersonalAccessToken: manualToken,
-    });
-    githubAuth.markGithubTokenRejected(manualToken);
-    await expect(githubAuth.resolveGithubToken()).resolves.toEqual({ token: envToken, source: 'gh' });
+  it('imports once with a github.com-only command, strips token env vars and saves only after verification', async () => {
+    const { auth, execFile, finishGh, fetchMock, save } = loadGithubAuth(legacyPreference);
+    const finish = pendingVerification(fetchMock);
+    const importing = auth.importGithubCliCredential();
+    expect(execFile).toHaveBeenCalledExactlyOnceWith(
+      'gh', ['auth', 'token', '--hostname', 'github.com'],
+      expect.objectContaining({ env: { PATH: 'fixture-path', GH_CONFIG_DIR: 'fixture-gh-directory' } }),
+      expect.any(Function),
+    );
+    finishGh();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledExactlyOnceWith(userUrl, expect.objectContaining({
+      redirect: 'error', headers: expect.objectContaining({ Authorization: `Bearer ${cliToken}` }),
+    })));
+    expect(save).not.toHaveBeenCalled();
+    expect(auth.resolveGithubToken()?.token).toBe(manualToken);
+    finish(userResponse());
+    const result = await importing;
+    expect(result).toMatchObject({ ok: true, status: { source: 'gh', verified: true } });
+    expect(JSON.stringify(result)).not.toContain(cliToken);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(auth.resolveGithubToken()).toMatchObject({ source: 'gh', token: cliToken });
+    await expect(auth.readGithubAuthStatus()).resolves.toMatchObject({ source: 'gh', verified: true });
+    expect(execFile).toHaveBeenCalledTimes(1);
   });
-});
 
-describe('GitHub auth status', () => {
+  it('clears either credential source and discards older verification results', async () => {
+    const { auth, finishGh, fetchMock, save, execFile } = loadGithubAuth({ ...legacyPreference, source: 'gh' });
+    const finish = pendingVerification(fetchMock);
+    const importing = auth.importGithubCliCredential();
+    finishGh();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(auth.clearGithubAuthCredential()).toMatchObject({ ok: true, status: { source: null, configured: false } });
+    finish(userResponse());
+    await expect(importing).resolves.toMatchObject({ ok: false });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(auth.resolveGithubToken()).toBeNull();
+    await expect(auth.readGithubAuthStatus()).resolves.toMatchObject({ source: null });
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
 
-  it('marks tokens rejected on 401 and surfaces the failure', async () => {
-    const { githubAuth, fetchUser } = loadGithubAuth({ manualPersonalAccessToken: manualToken });
-    fetchUser.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) });
-    const status = await githubAuth.readGithubAuthStatus();
-    expect(status.configured).toBe(true);
-    expect(status.verified).toBe(false);
-    expect(status.error).toContain('401');
-    await expect(githubAuth.resolveGithubToken()).resolves.toBeNull();
+  it('rejects alternate origins and disables authenticated redirects', async () => {
+    const { auth, fetchMock } = loadGithubAuth();
+    for (const url of ['https://github.com/user', 'https://api.github.com.example.org/user', 'http://api.github.com/user', 'https://api.github.com:8443/user']) {
+      expect(() => auth.fetchGithubApi(url, {}, manualToken)).toThrow();
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    await auth.fetchGithubApi(userUrl, { redirect: 'follow' }, manualToken);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(userUrl, expect.objectContaining({ redirect: 'error' }));
   });
 });

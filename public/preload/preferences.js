@@ -1,3 +1,16 @@
+const {
+  getDefaultAiPreferences,
+  getDefaultEnvironmentPreferences,
+  getDefaultExternalApplicationPreferences,
+  getDefaultTerminalPreferences,
+  normalizeAiPreferences,
+  normalizeEnvironmentPreferences,
+  normalizeExternalApplicationPreferences,
+  normalizeTerminalPreferences,
+} = require("./foundation.js");
+const { readLocalStatePreference, saveLocalStatePreference } = require("./local-state.js");
+const projectLaunchServiceModule = require("./project-launch-service.js");
+
 // Device-scoped preferences. Every section is stored inside the plugin local
 // data directory (local-state.v1.json) and never enters the syncing utools
 // database. Legacy dbStorage/localStorage cascades were removed on purpose:
@@ -128,17 +141,25 @@ function readProjectLaunchServicePreferences() {
 function saveProjectLaunchServicePreferences(preferences) {
   const normalized = normalizeProjectLaunchServicePreferences(preferences);
   const result = saveNormalizedLocalPreference("projectLaunchService", normalized, normalizeProjectLaunchServicePreferences);
-  if (!normalized.enabled) {
-    projectLaunchServiceLastBroadcastSignature = "";
-    projectLaunchServiceCancelSync?.();
-    projectLaunchServiceSyncRevision = '';
-    projectLaunchServiceRetryDelayMs = 0;
-  }
-  if (normalized.enabled && pluginLocalDataDirectory() && fs.existsSync(projectLaunchServiceDiscoveryPath())) {
-    scheduleProjectLaunchServiceEventPoll(0);
-  } else if (projectLaunchServiceEventPollTimer) {
-    clearTimeout(projectLaunchServiceEventPollTimer);
-    projectLaunchServiceEventPollTimer = null;
-  }
+  projectLaunchServiceModule.applyProjectLaunchServiceEnabled(normalized.enabled);
   return result;
 }
+
+Object.assign(module.exports, {
+  normalizeProjectDetailsTabOrder,
+  normalizeProjectLaunchServicePreferences,
+  normalizeUiPreferences,
+  projectDetailsTabIds,
+  readAiPreferences,
+  readEnvironmentPreferences,
+  readExternalApplicationPreferences,
+  readProjectLaunchServicePreferences,
+  readTerminalPreferences,
+  readUiPreferences,
+  saveAiPreferences,
+  saveEnvironmentPreferences,
+  saveExternalApplicationPreferences,
+  saveProjectLaunchServicePreferences,
+  saveTerminalPreferences,
+  saveUiPreferences,
+});

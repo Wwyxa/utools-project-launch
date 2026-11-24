@@ -621,18 +621,7 @@ export interface AiModelTestResult {
   message: string;
 }
 
-export interface GithubAuthPreferences {
-  schemaVersion: 1;
-  personalAccessToken: string;
-}
-
 export type GithubAuthCredentialSource = "manual" | "gh";
-
-export interface GithubCliStatus {
-  installed: boolean;
-  version: string | null;
-  credentialFound: boolean;
-}
 
 export interface GithubAuthStatus {
   configured: boolean;
@@ -641,15 +630,11 @@ export interface GithubAuthStatus {
   login: string | null;
   avatarUrl: string | null;
   error: string | null;
-  gh: GithubCliStatus;
 }
 
-export interface GithubAuthTokenVerification {
-  ok: boolean;
-  login: string | null;
-  avatarUrl: string | null;
-  message: string;
-}
+export type GithubAuthOperationResult =
+  | { ok: true; status: GithubAuthStatus; message: string }
+  | { ok: false; message: string };
 
 export type GithubApiFailureCode =
   | "invalid-repository"
@@ -1889,10 +1874,19 @@ export interface BackupSummary {
   bytes: number;
 }
 
-export interface BackupEntry extends BackupSummary {
+export interface BackupEntry {
   id: string;
   name: string;
+  summary: Omit<BackupSummary, "bytes"> | null;
+  bytes: number;
   complete: boolean;
+}
+
+export interface BackupListResult {
+  entries: BackupEntry[];
+  usage: { entries: number; totalBytes: number };
+  limits: { entries: number; perBackupBytes: number; totalBytes: number };
+  syncState: null | 0 | 1;
 }
 
 export interface BackupCreateOptions {
@@ -2008,7 +2002,7 @@ export interface ProjectBridge {
   executeCleanup(itemIds: string[], options?: { confirmDiscardUnmigratedData?: boolean }): Promise<CleanupResult>;
   openPluginLocalDataDirectory(): Promise<void>;
   openLegacyDataDirectory(): Promise<void>;
-  listBackups(): Promise<{ entries: BackupEntry[]; syncState: null | 0 | 1 }>;
+  listBackups(): Promise<BackupListResult>;
   createBackup(options: BackupCreateOptions): Promise<{ canceled?: boolean; path?: string; id?: string }>;
   prepareBackup(options: BackupPrepareOptions): Promise<{ canceled?: boolean; summary?: BackupSummary }>;
   restoreBackup(options: BackupRestoreOptions): Promise<{ ok: boolean; recoveryPath: string }>;
@@ -2024,10 +2018,10 @@ export interface ProjectBridge {
   detectEnvironmentTool(request: EnvironmentToolRequest): Promise<EnvironmentToolResult>;
   loadAiPreferences(): AiPreferences;
   saveAiPreferences(preferences: AiPreferences): LocalStateWriteResult;
-  loadGithubAuthPreferences(): GithubAuthPreferences;
-  saveGithubAuthPreferences(preferences: GithubAuthPreferences): LocalStateWriteResult;
   readGithubAuthStatus(): Promise<GithubAuthStatus>;
-  verifyGithubAuthToken(token: string): Promise<GithubAuthTokenVerification>;
+  saveGithubManualToken(token: string): Promise<GithubAuthOperationResult>;
+  importGithubCliCredential(): Promise<GithubAuthOperationResult>;
+  clearGithubAuthCredential(): GithubAuthOperationResult;
   readGithubRepositoryMetadata(owner: string, repository: string): Promise<GithubApiResult<GithubRepositoryMetadata>>;
   readGithubPullRequestTemplates(owner: string, repository: string): Promise<GithubApiResult<string[]>>;
   readGithubOpenPullRequest(
@@ -2048,7 +2042,8 @@ export interface ProjectBridge {
   checkProjectLaunchServiceUpdate(): Promise<ProjectLaunchServiceStatus>;
   downloadProjectLaunchService(): Promise<ProjectLaunchServiceStatus>;
   verifyProjectLaunchServiceInstall(): Promise<ProjectLaunchServiceStatus>;
-  startProjectLaunchService(options?: { requireVerifiedInstall?: boolean }): Promise<ProjectLaunchServiceStatus>;
+  trustProjectLaunchServiceInstall(options: { confirmed: true }): Promise<ProjectLaunchServiceStatus>;
+  startProjectLaunchService(): Promise<ProjectLaunchServiceStatus>;
   stopProjectLaunchService(): Promise<ProjectLaunchServiceStatus>;
   reconcileProjectLaunchService(): Promise<ProjectLaunchServiceStatus>;
   listRuntimeRecords(projectId: string): Promise<RuntimeRecord[]>;

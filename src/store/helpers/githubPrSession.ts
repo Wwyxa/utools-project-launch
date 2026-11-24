@@ -52,12 +52,12 @@ export function createGithubPrSession(store: AppStore, projectId: string, reposi
   let initialization: Promise<void> | null = null;
   let loadedContextSignature = "";
   let loadedRepositorySignature = "";
-  let loadedToken = "";
   let disposed = false;
 
   const snapshot = computed(() => store.gitSnapshotForRepository(projectId, repositoryTarget));
   const repositorySignature = computed(() => JSON.stringify([
     snapshot.value?.remotes,
+    store.githubAuthCredentialRevision,
     store.githubAuthStatus?.source,
     store.githubAuthStatus?.login,
   ]));
@@ -72,7 +72,6 @@ export function createGithubPrSession(store: AppStore, projectId: string, reposi
   const informationSignature = computed(() => JSON.stringify([
     repositorySignature.value,
     contextSignature.value,
-    store.githubAuthPreferences.personalAccessToken,
   ]));
   const isBusy = computed(() => phase.value === "boot" || phase.value === "creating" || isPushingBranch.value || isSavingPullRequest.value || aiState.value === "loading");
   const currentBranch = computed(() => branch);
@@ -336,7 +335,6 @@ export function createGithubPrSession(store: AppStore, projectId: string, reposi
   const runBoot = async () => {
     const generation = ++requestGeneration;
     const startingRepositorySignature = repositorySignature.value;
-    const startingToken = store.githubAuthPreferences.personalAccessToken;
     phase.value = "boot";
     bootError.value = "";
     bootWarning.value = "";
@@ -371,7 +369,6 @@ export function createGithubPrSession(store: AppStore, projectId: string, reposi
       if (generation !== requestGeneration) return;
       initialized = true;
       loadedRepositorySignature = startingRepositorySignature;
-      loadedToken = startingToken;
       if (contextError.value) bootWarning.value = contextError.value;
     } catch (error) {
       if (generation !== requestGeneration) return;
@@ -394,8 +391,8 @@ export function createGithubPrSession(store: AppStore, projectId: string, reposi
       descriptionMode.value = "preview";
       applyPrefill();
     }
-    const reloadRepository = force || !initialized || Boolean(bootError.value) || loadedRepositorySignature !== repositorySignature.value
-      || loadedToken !== store.githubAuthPreferences.personalAccessToken;
+    const reloadRepository = force || !initialized || Boolean(bootError.value)
+      || loadedRepositorySignature !== repositorySignature.value;
     if (!reloadRepository && !contextError.value && loadedContextSignature === contextSignature.value) return Promise.resolve();
     const refreshContext = async () => {
       phase.value = "boot";
@@ -418,7 +415,6 @@ export function createGithubPrSession(store: AppStore, projectId: string, reposi
         initialization = null;
         if (initialized && !bootError.value && !contextError.value && (
           loadedContextSignature !== contextSignature.value || loadedRepositorySignature !== repositorySignature.value
-          || loadedToken !== store.githubAuthPreferences.personalAccessToken
         )) void initialize();
       });
     return initialization;

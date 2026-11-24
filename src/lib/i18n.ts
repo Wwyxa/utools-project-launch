@@ -501,8 +501,10 @@ const messages = {
     settings: {
       general: "通用设置",
       projectLaunchService: "项目启动服务",
-      projectLaunchServiceHint: "可选后台服务，负责在 uTools 关闭后继续运行脚本和定时任务。",
-      projectLaunchServiceNotes: "运行说明",
+      projectLaunchServiceHint: "可选后台服务，用于运行项目脚本和定时任务。",
+      projectLaunchServiceExecutableNotice:
+        "下载会安装本地可执行程序。启用后以当前用户权限运行，可访问项目文件，退出 uTools 后仍可运行。",
+      projectLaunchServiceNotes: "离线安装",
       projectLaunchServiceInstallNote: "手动安装",
       projectLaunchServicePlatform: "当前平台",
       projectLaunchServiceVersion: "服务版本",
@@ -529,14 +531,20 @@ const messages = {
       projectLaunchServiceDownloadError: "项目启动服务下载或安装失败。",
       projectLaunchServiceRecheck: "验证本地安装",
       projectLaunchServiceRechecking: "正在验证安装",
+      projectLaunchServiceTrust: "信任本地安装",
+      projectLaunchServiceTrusting: "正在记录信任",
+      projectLaunchServiceTrustTitle: "信任本地可执行文件？",
+      projectLaunchServiceTrustMessage:
+        "仅在确认文件来源可信后继续。此次操作会更新本机的校验记录。",
+      projectLaunchServiceTrustSuccess: "已记录对本地可执行文件的信任。",
       projectLaunchServiceOpenReleases: "打开发布页",
       projectLaunchServiceOpenDirectory: "打开服务目录",
       projectLaunchServiceEnable: "启用服务模式",
       projectLaunchServiceDisable: "关闭服务模式",
-      projectLaunchServiceEnabledHint: "启用后由服务执行；不可用时不会回退。",
       projectLaunchServiceDisableBlockedTitle: "无法关闭服务模式",
       projectLaunchServiceDisableBlockedMessage: "请先停止正在由项目启动服务管理的项目，再关闭服务模式。",
-      projectLaunchServiceManualHint: "也可手动放入匹配的可执行文件，然后点击“验证本地安装”建立可信安装记录。",
+      projectLaunchServiceManualHint:
+        "将对应平台的发布文件放入服务目录，再选择「信任本地安装」。更新时先停止服务，再替换上方显示的可执行文件。",
       projectLaunchServiceNotInstalled: "未安装",
       projectLaunchServiceInstalled: "已安装，未启用",
       projectLaunchServiceStarting: "正在启动",
@@ -701,7 +709,7 @@ const messages = {
       aiModelPlaceholder: "例如 gpt-4o-mini / claude-3-5-sonnet",
       aiBaseUrl: "Base URL",
       aiApiKey: "API Key",
-      aiApiKeyPlaceholder: "保存到本地 uTools 存储，不在界面回显明文。",
+      aiApiKeyPlaceholder: "输入 API 密钥",
       aiPromptLabel: "提示词",
       aiProviders: {
         utools: "uTools 内置",
@@ -1284,9 +1292,10 @@ const messages = {
     settings: {
       general: "General",
       projectLaunchService: "Project Launch Service",
-      projectLaunchServiceHint:
-        "Optional background service that keeps scripts and scheduled tasks running after uTools closes.",
-      projectLaunchServiceNotes: "Usage notes",
+      projectLaunchServiceHint: "Optional background service for project scripts and scheduled tasks.",
+      projectLaunchServiceExecutableNotice:
+        "Downloads a local executable. When enabled, it runs with your user permissions, can access project files, and can keep running after uTools exits.",
+      projectLaunchServiceNotes: "Offline installation",
       projectLaunchServiceInstallNote: "Manual installation",
       projectLaunchServicePlatform: "Detected platform",
       projectLaunchServiceVersion: "Service version",
@@ -1315,16 +1324,21 @@ const messages = {
       projectLaunchServiceDownloadError: "Project Launch Service could not be downloaded or installed.",
       projectLaunchServiceRecheck: "Verify local installation",
       projectLaunchServiceRechecking: "Verifying installation",
+      projectLaunchServiceTrust: "Trust local installation",
+      projectLaunchServiceTrusting: "Recording trust",
+      projectLaunchServiceTrustTitle: "Trust the local executable?",
+      projectLaunchServiceTrustMessage:
+        "Continue only if you trust the file’s source. This updates the local verification record.",
+      projectLaunchServiceTrustSuccess: "Trust recorded for the local executable.",
       projectLaunchServiceOpenReleases: "Open release page",
       projectLaunchServiceOpenDirectory: "Open service directory",
       projectLaunchServiceEnable: "Enable service mode",
       projectLaunchServiceDisable: "Disable service mode",
-      projectLaunchServiceEnabledHint: "When enabled, the service owns execution; unavailable mode does not fall back.",
       projectLaunchServiceDisableBlockedTitle: "Cannot disable service mode",
       projectLaunchServiceDisableBlockedMessage:
         "Stop projects managed by Project Launch Service before disabling service mode.",
       projectLaunchServiceManualHint:
-        "You can also place a matching executable manually, then verify the local installation to create the trusted install record.",
+        "Place the release file for your platform in the service folder, then choose Trust local installation. To update, stop the service and replace the executable shown above.",
       projectLaunchServiceNotInstalled: "Not installed",
       projectLaunchServiceInstalled: "Installed, disabled",
       projectLaunchServiceStarting: "Starting",
@@ -1496,7 +1510,7 @@ const messages = {
       aiModelPlaceholder: "Example: gpt-4o-mini / claude-3-5-sonnet",
       aiBaseUrl: "Base URL",
       aiApiKey: "API Key",
-      aiApiKeyPlaceholder: "Stored locally by uTools and never shown in plain text after entry.",
+      aiApiKeyPlaceholder: "Enter API key",
       aiPromptLabel: "Prompt",
       aiProviders: {
         utools: "uTools Built-in",

@@ -1,3 +1,33 @@
+const { shellCommandInvocation } = require("./environment-tools.js");
+const {
+  activeProcessMetadata,
+  activeProcesses,
+  automationExitMatchedProcesses,
+  automationProcessKey,
+  completedAutomationProcessResults,
+  completedProcessResultLimit,
+  completedProcessResults,
+  createProcessOutputDecoder,
+  expandPath,
+  launchedProcessIds,
+  path,
+  processStopEscalationTimers,
+  processStopGracePeriodMs,
+  spawn,
+  userStoppedProcesses,
+} = require("./foundation.js");
+const { emit } = require("./git.js");
+const { readProjectLaunchServicePreferences } = require("./preferences.js");
+const {
+  createPreloadRunId,
+  getProjectLaunchServiceRunStatus,
+  runProjectLaunchServiceCommand,
+  sendProjectLaunchServiceRunInput,
+  shouldUseProjectLaunchServiceRuntime,
+  stopProjectLaunchServiceRun,
+} = require("./project-launch-service.js");
+const { appendRuntimeRecordEvent, beginRuntimeRecord } = require("./runtime-records.js");
+
 function runCommand(payload) {
   if (readProjectLaunchServicePreferences().enabled) {
     return runProjectLaunchServiceCommand(payload);
@@ -359,3 +389,12 @@ async function sendProcessInput(pid, input, options = {}) {
 function stopAllProcesses() {
   Array.from(launchedProcessIds.values()).forEach((pid) => stopProcess(pid));
 }
+
+Object.assign(module.exports, {
+  getAutomationProcessResult,
+  getProcessStatus,
+  runCommand,
+  sendProcessInput,
+  stopAllProcesses,
+  stopProcess,
+});

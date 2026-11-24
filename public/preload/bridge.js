@@ -1,3 +1,209 @@
+const { registerAgentTools } = require("./agent-tools.js");
+const {
+  analyzeWithAi,
+  analyzeWithAiStream,
+  listAiModels,
+  testAiConnection,
+} = require("./ai.js");
+const {
+  createBackup,
+  deleteBackup,
+  exportCloudBackup,
+  listBackups,
+  prepareBackup,
+  restoreBackup,
+} = require("./backups.js");
+const {
+  buildCleanupPlan,
+  collectStorageOverview,
+  executeCleanup,
+  openLegacyDataDirectory,
+  openPluginLocalDataDirectory,
+} = require("./data-tools.js");
+const { detectEnvironmentTool } = require("./environment-tools.js");
+const {
+  expandPath,
+  getBuiltinEnvironmentTools,
+  recordStartupTiming,
+  shell,
+} = require("./foundation.js");
+const {
+  abortGitMerge,
+  addGitRemote,
+  deleteGitRemoteBranch,
+  fetchGitRemote,
+  fetchGitRemoteByName,
+  initializeGitRepository,
+  inspectProjectPath,
+  listProjectSubdirectories,
+  mergeGitBaseBranch,
+  pickProjectPath,
+  pickQuickLinkPath,
+  publishGitBranch,
+  pullGitRemote,
+  pushGitRemote,
+  pushGitTag,
+  readGitCommitFileDiff,
+  readGitCommitFiles,
+  readGitCommits,
+  readGitCommitsResult,
+  readGitFileDiff,
+  readGitSnapshot,
+  readGitSnapshotResult,
+  readGitStatusSnapshot,
+  readGitStatusSnapshotResult,
+  readGitTagInfo,
+  readGitWorkingTreeSnapshot,
+  readGitWorkingTreeSnapshotResult,
+  removeGitRemote,
+  renameGitRemote,
+  setGitRemoteUrl,
+} = require("./git-diff.js");
+const {
+  abortGitRebase,
+  continueGitRebase,
+  integrateGitCommit,
+  predictGitIntegrationConflicts,
+  prepareGitIntegration,
+  skipGitRebase,
+} = require("./git-integration.js");
+const {
+  amendGitCommit,
+  applyGitStash,
+  checkoutGitCommit,
+  checkoutGitRemoteBranch,
+  cherryPickGitCommit,
+  commitGitStaged,
+  createGitBranch,
+  createGitStash,
+  createGitTag,
+  deleteGitBranch,
+  deleteGitTag,
+  discardGitFile,
+  discardGitFiles,
+  dropGitStash,
+  popGitStash,
+  readGitActivity,
+  readGitActivityChanges,
+  readGitActivityDay,
+  readGitCommitAuthorAvatar,
+  readGitCommitMessageDiff,
+  readGitWorkspaceSnapshot,
+  renameGitBranch,
+  revertGitCommit,
+  stageGitFile,
+  stageGitFiles,
+  switchGitBranch,
+  undoLastGitCommit,
+  unstageGitFile,
+  unstageGitFiles,
+} = require("./git.js");
+const {
+  clearGithubAuthCredential,
+  importGithubCliCredential,
+  readGithubAuthStatus,
+  saveGithubManualToken,
+} = require("./github-auth.js");
+const {
+  createGithubPullRequest,
+  readGithubOpenPullRequestResult,
+  readGithubPrContextResult,
+  readGithubPullRequestTemplatesResult,
+  readGithubRepositoryMetadataResult,
+  updateGithubPullRequest,
+} = require("./github-pr.js");
+const {
+  checkIconPackUpdate,
+  downloadIconPack,
+  getIconPackStatus,
+  loadInstalledIconPack,
+  openIconPackDirectory,
+  openIconPackReleases,
+  removeIconPack,
+  verifyIconPackInstall,
+} = require("./icon-packs.js");
+const {
+  readLocalWorkspaceState,
+  readProjectEnvironmentOverride,
+  saveLocalWorkspaceState,
+  saveProjectEnvironmentOverride,
+} = require("./local-state.js");
+const {
+  abandonMigration,
+  deferMigration,
+  preflightStartup,
+  readMigrationSummary,
+  runMigration,
+  stopMigrationService,
+} = require("./migration.js");
+const { openExternalApplication, openTerminal } = require("./platform.js");
+const {
+  readAiPreferences,
+  readEnvironmentPreferences,
+  readExternalApplicationPreferences,
+  readProjectLaunchServicePreferences,
+  readTerminalPreferences,
+  readUiPreferences,
+  saveAiPreferences,
+  saveEnvironmentPreferences,
+  saveExternalApplicationPreferences,
+  saveProjectLaunchServicePreferences,
+  saveTerminalPreferences,
+  saveUiPreferences,
+} = require("./preferences.js");
+const {
+  getAutomationProcessResult,
+  getProcessStatus,
+  runCommand,
+  sendProcessInput,
+  stopAllProcesses,
+  stopProcess,
+} = require("./processes.js");
+const {
+  checkProjectLaunchServiceUpdate,
+  downloadProjectLaunchService,
+  ignoreMissedProjectLaunchServiceAutomationExecution,
+  listProjectLaunchServiceAutomationExecutions,
+  openProjectLaunchServiceDirectory,
+  projectLaunchServiceReleaseUrl,
+  readProjectLaunchServiceStatus,
+  reconcileProjectLaunchService,
+  startProjectLaunchService,
+  stopProjectLaunchService,
+  syncProjectLaunchServiceAutomation,
+  trustProjectLaunchServiceInstall,
+  verifyProjectLaunchServiceInstall,
+} = require("./project-launch-service.js");
+const {
+  createProjectEntry,
+  deleteProjectEntry,
+  discoverProjectScripts,
+  listProjectFileApplications,
+  listProjectFiles,
+  openPath,
+  openProjectFileWith,
+  pathExists,
+  readPackageScripts,
+  readProjectFile,
+  readProjects,
+  renameProjectEntry,
+  searchProjectFiles,
+  showProjectEntryInFolder,
+  writeProjectFile,
+  writeStoredProjects,
+} = require("./projects.js");
+const {
+  clearRuntimeRecords,
+  flushRuntimeRecords,
+  getRuntimeRecordRetention,
+  listRuntimeRecords,
+  loadRuntimeAutomationState,
+  readRuntimeRecordLogPage,
+  saveRuntimeAutomationExecution,
+  saveRuntimeAutomationState,
+  updateRuntimeRecordRetention,
+} = require("./runtime-records.js");
+
 function handlePluginOut(isKill) {
   if (isKill === true) {
     stopAllProcesses();
@@ -19,6 +225,7 @@ function registerProcessCleanupHooks() {
   });
 }
 
+registerAgentTools();
 registerProcessCleanupHooks();
 
 window.projectBridge = {
@@ -70,10 +277,10 @@ window.projectBridge = {
   detectEnvironmentTool,
   loadAiPreferences: readAiPreferences,
   saveAiPreferences: saveAiPreferences,
-  loadGithubAuthPreferences: readGithubAuthPreferences,
-  saveGithubAuthPreferences,
   readGithubAuthStatus,
-  verifyGithubAuthToken,
+  saveGithubManualToken,
+  importGithubCliCredential,
+  clearGithubAuthCredential,
   readGithubRepositoryMetadata: (owner, repository) => readGithubRepositoryMetadataResult(owner, repository),
   readGithubPullRequestTemplates: (owner, repository) => readGithubPullRequestTemplatesResult(owner, repository),
   readGithubOpenPullRequest: (owner, repository, headOwner, branch) =>
@@ -87,6 +294,7 @@ window.projectBridge = {
   checkProjectLaunchServiceUpdate,
   downloadProjectLaunchService,
   verifyProjectLaunchServiceInstall,
+  trustProjectLaunchServiceInstall,
   startProjectLaunchService,
   stopProjectLaunchService,
   reconcileProjectLaunchService,

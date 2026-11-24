@@ -1,6 +1,6 @@
 import type {
   BackupCreateOptions,
-  BackupEntry,
+  BackupListResult,
   BackupPrepareOptions,
   BackupRestoreOptions,
   BackupSummary,
@@ -11,9 +11,8 @@ import type {
   AiModelInfo,
   AiModelTestResult,
   AiPreferences,
-  GithubAuthPreferences,
+  GithubAuthOperationResult,
   GithubAuthStatus,
-  GithubAuthTokenVerification,
   AiPromptMode,
   AiStreamChunkPayload,
   BuiltinEnvironmentToolOverride,
@@ -143,9 +142,10 @@ export interface AppState {
   aiAnalyzing: boolean;
   aiAnalysisResult: string;
   aiAnalysisMessage: string;
-  githubAuthPreferences: GithubAuthPreferences;
   githubAuthStatus: GithubAuthStatus | null;
   githubAuthStatusLoading: boolean;
+  githubAuthStatusRequestId: number;
+  githubAuthCredentialRevision: number;
   githubPrSessions: Record<string, GithubPrSession>;
   aiAnalysisState: AiAnalysisState;
   supportsBridge: boolean;
@@ -242,7 +242,7 @@ export interface AppActions {
   reloadProjectsFromStorage(): Promise<void>;
   scheduleProjectCatalogReload(): Promise<void>;
   loadProjects(): Promise<void>;
-  listBackups(): Promise<{ entries: BackupEntry[]; syncState: null | 0 | 1 }>;
+  listBackups(): Promise<BackupListResult>;
   createBackup(options: BackupCreateOptions): Promise<{ canceled?: boolean; path?: string; id?: string }>;
   prepareBackup(options: BackupPrepareOptions): Promise<{ canceled?: boolean; summary?: BackupSummary }>;
   restoreBackup(options: BackupRestoreOptions): Promise<{ ok: boolean; recoveryPath: string }>;
@@ -271,7 +271,9 @@ export interface AppActions {
   installIconPack(): Promise<IconPackLoadResult>;
   verifyIconPackInstall(): Promise<IconPackLoadResult>;
   removeIconPack(): Promise<IconPackRemoveResult>;
-  refreshProjectLaunchServiceStatus(verifyManualInstall?: boolean): Promise<any>;
+  refreshProjectLaunchServiceStatus(): Promise<ProjectLaunchServiceStatus>;
+  verifyProjectLaunchServiceInstall(): Promise<ProjectLaunchServiceStatus>;
+  trustProjectLaunchServiceInstall(options: { confirmed: true }): Promise<ProjectLaunchServiceStatus>;
   checkProjectLaunchServiceUpdate(): Promise<any>;
   downloadProjectLaunchService(): Promise<any>;
   openProjectLaunchServiceDirectory(): Promise<void>;
@@ -320,6 +322,7 @@ export interface AppActions {
   restoreBuiltinEnvironmentTool(key: EnvironmentToolKey): void;
   refreshEnvironmentTools(targetKeys?: string[]): Promise<void>;
   setAiPreferences(patch: Partial<AiPreferences>): void;
+  clearAiApiKey(): boolean;
   addAiPromptMode(): string;
   updateAiPromptMode(modeId: string, patch: Partial<Pick<AiPromptMode, "name" | "prompt">>): void;
   deleteAiPromptMode(modeId: string): void;
@@ -328,9 +331,10 @@ export interface AppActions {
   testAiConfiguration(): Promise<AiModelTestResult>;
   analyzeGitWithAiStream(projectId: string, prompt: string, handlers?: AiStreamHandlers): Promise<AiAnalyzeResult>;
   analyzeGitWithAi(projectId: string, prompt: string): Promise<void>;
-  setGithubAuthPreferences(patch: Partial<GithubAuthPreferences>): void;
   refreshGithubAuthStatus(): Promise<void>;
-  verifyGithubAuthToken(token: string): Promise<GithubAuthTokenVerification>;
+  saveGithubManualToken(token: string): Promise<GithubAuthOperationResult>;
+  importGithubCliCredential(): Promise<GithubAuthOperationResult>;
+  clearGithubAuthCredential(): Promise<GithubAuthOperationResult>;
   githubPrSession(projectId: string, target?: ProjectGitRepositoryTarget): GithubPrSession;
   clearGithubPrSessions(projectId: string): void;
   readGithubRepositoryMetadata(

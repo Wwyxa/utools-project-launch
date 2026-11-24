@@ -1,43 +1,59 @@
-import type { GithubAuthPreferences, GithubAuthStatus, GithubAuthTokenVerification } from "../../types";
+import type { GithubAuthOperationResult } from "../../types";
 import type { AppStore } from "../appStoreShape";
 import { bridge } from "../helpers/bridge";
 
-export const githubAuthActions = {
-    setGithubAuthPreferences(this: AppStore, patch: Partial<GithubAuthPreferences>) {
-      this.githubAuthPreferences = { ...this.githubAuthPreferences, ...patch };
-      this.recordLocalStateWrite(bridge.saveGithubAuthPreferences(this.githubAuthPreferences));
-    },
+async function updateGithubCredential(
+  store: AppStore,
+  update: () => GithubAuthOperationResult | Promise<GithubAuthOperationResult>,
+): Promise<GithubAuthOperationResult> {
+  try {
+    const result = await update();
+    if (result.ok) {
+      store.$patch({
+        githubAuthStatusRequestId: store.githubAuthStatusRequestId + 1,
+        githubAuthStatusLoading: false,
+        githubAuthStatus: result.status,
+        githubAuthCredentialRevision: store.githubAuthCredentialRevision + 1,
+      });
+    }
+    return result;
+  } catch {
+    return { ok: false, message: "更新 GitHub 凭证失败。" };
+  }
+}
 
-    async refreshGithubAuthStatus(this: AppStore) {
-      this.githubAuthStatusLoading = true;
-      try {
-        this.githubAuthStatus = await bridge.readGithubAuthStatus();
-      } catch (error) {
-        const failure: GithubAuthStatus = {
-          configured: false,
-          source: null,
+export const githubAuthActions = {
+  async refreshGithubAuthStatus(this: AppStore) {
+    const requestId = ++this.githubAuthStatusRequestId;
+    this.githubAuthStatusLoading = true;
+    try {
+      const status = await bridge.readGithubAuthStatus();
+      if (requestId === this.githubAuthStatusRequestId) this.githubAuthStatus = status;
+    } catch {
+      if (requestId === this.githubAuthStatusRequestId) {
+        this.githubAuthStatus = {
+          configured: this.githubAuthStatus?.configured ?? false,
+          source: this.githubAuthStatus?.source ?? null,
           verified: false,
           login: null,
           avatarUrl: null,
-          error: error instanceof Error ? error.message : "读取 GitHub 凭证状态失败。",
-          gh: { installed: false, version: null, credentialFound: false },
+          error: "读取 GitHub 凭证状态失败。",
         };
-        this.githubAuthStatus = failure;
-      } finally {
-        this.githubAuthStatusLoading = false;
       }
-    },
+    } finally {
+      if (requestId === this.githubAuthStatusRequestId) this.githubAuthStatusLoading = false;
+    }
+  },
 
-    async verifyGithubAuthToken(this: AppStore, token: string): Promise<GithubAuthTokenVerification> {
-      try {
-        return await bridge.verifyGithubAuthToken(token);
-      } catch (error) {
-        return {
-          ok: false,
-          login: null,
-          avatarUrl: null,
-          message: error instanceof Error ? error.message : "验证 GitHub 凭证失败。",
-        };
-      }
-    },
+  saveGithubManualToken(this: AppStore, token: string) {
+    return updateGithubCredential(this, () => bridge.saveGithubManualToken(token));
+  },
+
+  importGithubCliCredential(this: AppStore) {
+    return updateGithubCredential(this, () => bridge.importGithubCliCredential());
+  },
+
+  clearGithubAuthCredential(this: AppStore) {
+    return updateGithubCredential(this, () => bridge.clearGithubAuthCredential());
+  },
 };

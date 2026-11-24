@@ -75,18 +75,6 @@ const projectLaunchServiceAllowedDownloadHosts = new Set([
   "release-assets.githubusercontent.com",
   "github-releases.githubusercontent.com",
 ]);
-let projectLaunchServiceProcess = null;
-let projectLaunchServiceEventCursor = 0;
-let projectLaunchServiceEventPollTimer = null;
-let projectLaunchServiceEventPollInFlight = false;
-let projectLaunchServiceStatusQueue = Promise.resolve();
-let projectLaunchServiceSyncRevision = '';
-let projectLaunchServiceSyncInstance = '';
-let projectLaunchServiceCancelSync = null;
-let projectLaunchServiceRetryDelayMs = 0;
-let projectLaunchServicePollUnavailable = false;
-let projectLaunchServiceForegroundRevision = 0;
-let projectLaunchServiceLastBroadcastSignature = "";
 const gitCommitAvatarResults = new Map();
 const gitCommitAvatarResultLimit = 160;
 const gitCommitAvatarRequestTimeoutMs = 3500;
@@ -307,7 +295,7 @@ const textFileExtensions = new Set([
 const textFileNamePatterns = [/^\.env(?:\..+)?$/i, /^dockerfile$/i, /^makefile$/i, /^procfile$/i];
 const imageFileExtensions = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"]);
 
-let gitExecutionEnvironment = null;
+const gitEnvironmentCache = { value: null };
 
 function createLegacyWindowsDecoder() {
   if (process.platform !== "win32") {
@@ -536,15 +524,15 @@ function resolveWindowsGitExecutionEnvironment(baseEnvironment) {
 }
 
 function resolveGitExecutionEnvironment() {
-  if (gitExecutionEnvironment) return gitExecutionEnvironment;
+  if (gitEnvironmentCache.value) return gitEnvironmentCache.value;
   // GUI hosts do not reliably inherit the developer shell's PATH. Resolve once
   // and keep Git itself as a direct child process so its arguments stay isolated.
   const baseEnvironment = { ...process.env };
-  gitExecutionEnvironment =
+  gitEnvironmentCache.value =
     process.platform === "win32"
       ? resolveWindowsGitExecutionEnvironment(baseEnvironment)
       : resolvePosixGitExecutionEnvironment(baseEnvironment);
-  return gitExecutionEnvironment;
+  return gitEnvironmentCache.value;
 }
 
 function expandPath(inputPath) {
@@ -735,18 +723,25 @@ function readJsonFile(filePath) {
 
 // Crash-safe JSON persistence: write a sibling temporary file first, then
 // atomically replace the target so a mid-write crash never truncates state.
-function writeJsonFileAtomic(filePath, value) {
+function writeJsonFileAtomic(filePath, value, { mode } = {}) {
   const directory = path.dirname(filePath);
+  const json = JSON.stringify(value, null, 2);
   fs.mkdirSync(directory, { recursive: true });
-  const temporaryPath = path.join(directory, `${path.basename(filePath)}.tmp-${process.pid}-${Date.now()}`);
-  fs.writeFileSync(temporaryPath, JSON.stringify(value, null, 2), "utf8");
+  const temporaryPath = path.join(directory, `${path.basename(filePath)}.tmp-${process.pid}-${crypto.randomBytes(8).toString("hex")}`);
+  const descriptor = fs.openSync(temporaryPath, "wx", mode);
   try {
+    try {
+      if (mode !== undefined && process.platform !== "win32") fs.fchmodSync(descriptor, mode);
+      fs.writeFileSync(descriptor, json, "utf8");
+    } finally {
+      fs.closeSync(descriptor);
+    }
     fs.renameSync(temporaryPath, filePath);
   } catch (error) {
     try {
       fs.rmSync(temporaryPath, { force: true });
     } catch (cleanupError) {
-      // The temporary file must never mask the original rename failure.
+      // Cleanup must preserve the original write failure.
     }
     throw error;
   }
@@ -918,3 +913,109 @@ function normalizeAiPreferences(value) {
     modes: normalizeAiPromptModes(value.modes, value.commitMessagePrompt),
   };
 }
+
+Object.assign(module.exports, {
+  TextDecoder,
+  activeProcessMetadata,
+  activeProcesses,
+  automationExitMatchedProcesses,
+  automationProcessKey,
+  builtinExternalApplications,
+  clearGitActivityCaches,
+  commandOutputText,
+  commonProjectDirs,
+  completedAutomationProcessResults,
+  completedProcessResultLimit,
+  completedProcessResults,
+  createProcessOutputDecoder,
+  crypto,
+  editorKinds,
+  environmentTools,
+  environmentValue,
+  execFile,
+  execFileSync,
+  expandPath,
+  expandWindowsEnvironmentVariables,
+  fs,
+  getBuiltinEnvironmentTools,
+  getDefaultAiPreferences,
+  getDefaultEnvironmentPreferences,
+  getDefaultExternalApplicationPreferences,
+  getDefaultTerminalPreferences,
+  gitActivityCache,
+  gitActivityCacheLimit,
+  gitActivityCacheTtlMs,
+  gitActivityChangesCache,
+  gitActivityChangesCacheLimit,
+  gitActivityDayCache,
+  gitActivityDayCacheLimit,
+  gitActivityDayCacheRecordLimit,
+  gitActivityDayCacheVersions,
+  gitActivityDayPageLimit,
+  gitActivityReadTimeoutMs,
+  gitCommitAvatarRequestTimeoutMs,
+  gitCommitAvatarResultLimit,
+  gitCommitAvatarResults,
+  gitCommitFieldSeparator,
+  gitCommitRecordSeparator,
+  gitCommitShortStatSeparator,
+  gitEnvironmentBootstrapTimeoutMs,
+  gitEnvironmentCache,
+  gitEnvironmentMarker,
+  gitRemoteProgressDispatchIntervalMs,
+  gitRemoteProgressQueueLimit,
+  gitWorkspaceEntryTimeoutMs,
+  gitWorkspaceStderrLimit,
+  gitWorkspaceWorkerLimit,
+  http,
+  https,
+  ignoredFileTreeDirs,
+  imageFileExtensions,
+  launchedProcessIds,
+  localDataDirectoryEnvOverride,
+  mergePathEntries,
+  migrateEditorPreferences,
+  normalizeAiPreferences,
+  normalizeBuiltinEnvironmentToolOverride,
+  normalizeConfiguredDirectory,
+  normalizeCustomEnvironmentTool,
+  normalizeEnvironmentPreferences,
+  normalizeExternalApplicationPreferences,
+  normalizeTerminalPreferences,
+  os,
+  parseNullDelimitedEnvironment,
+  path,
+  pluginLocalDataDirectory,
+  pluginTempDirectory,
+  pluginV8Capabilities,
+  processStopEscalationTimers,
+  processStopGracePeriodMs,
+  projectDocPrefix,
+  projectLaunchServiceAllowedDownloadHosts,
+  projectLaunchServiceDownloadRedirectLimit,
+  projectLaunchServiceDownloadTimeoutMs,
+  projectLaunchServiceEventPollIntervalMs,
+  projectLaunchServiceExecutableLimitBytes,
+  projectLaunchServiceMetadataLimitBytes,
+  projectLaunchServiceProtocolVersion,
+  projectLaunchServiceReleaseApiUrl,
+  projectLaunchServiceRequestTimeoutMs,
+  projectLaunchServiceStartupTimeoutMs,
+  projectLaunchServiceSyncResponseLimitBytes,
+  projectLaunchServiceSyncWaitMs,
+  projectLaunchServiceUpcomingLimit,
+  readJsonFile,
+  recordStartupTiming,
+  resolveGitExecutionEnvironment,
+  schemaVersion,
+  setEnvironmentValue,
+  shell,
+  spawn,
+  spawnSync,
+  storageKey,
+  terminalKinds,
+  textFileExtensions,
+  textFileNamePatterns,
+  userStoppedProcesses,
+  writeJsonFileAtomic,
+});

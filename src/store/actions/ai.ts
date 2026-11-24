@@ -11,6 +11,16 @@ export const aiActions = {
       this.recordLocalStateWrite(bridge.saveAiPreferences(this.aiPreferences));
     },
 
+    clearAiApiKey(this: AppStore) {
+      const preferences = { ...this.aiPreferences, apiKey: "" };
+      const result = this.recordLocalStateWrite(bridge.saveAiPreferences(preferences));
+      if (!result?.ok) return false;
+      this.aiPreferences = preferences;
+      this.aiModelTestMessage = "";
+      this.aiModelTestOk = null;
+      return true;
+    },
+
     addAiPromptMode(this: AppStore) {
       const id = createAiPromptModeId();
       const nextMode: AiPromptMode = {

@@ -1,3 +1,5 @@
+const { fs, gitCommitAvatarResults, path, pluginLocalDataDirectory } = require("./foundation.js");
+
 const gitAvatarCacheTtlMs = 14 * 24 * 60 * 60 * 1000;
 const gitAvatarCacheMaxBytes = 1024 * 1024;
 const gitAvatarCacheLimit = 160;
@@ -199,3 +201,5 @@ function clearGitAvatarCache() {
   if (directory) fs.rmSync(directory, { recursive: true, force: true });
   emitGitAvatarCacheEvent({ type: "git-avatar-cache-cleared" });
 }
+
+Object.assign(module.exports, { clearGitAvatarCache, gitAvatarCacheDirectory, readCachedGitAvatar });

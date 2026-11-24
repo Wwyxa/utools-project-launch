@@ -238,20 +238,28 @@ export const projectLaunchServiceActions = {
       }
     },
 
-    async refreshProjectLaunchServiceStatus(this: AppStore, verifyManualInstall = false) {
-      const serviceEnabled = this.projectLaunchServicePreferences.enabled;
-      const status = serviceEnabled
+    async refreshProjectLaunchServiceStatus(this: AppStore) {
+      const status = this.projectLaunchServicePreferences.enabled
         ? await bridge.reconcileProjectLaunchService()
         : await bridge.getProjectLaunchServiceStatus();
-      this.projectLaunchServiceStatus =
-        verifyManualInstall && !serviceEnabled && !status.running
-          ? await bridge.verifyProjectLaunchServiceInstall()
-          : status;
+      this.projectLaunchServiceStatus = status;
       if (this.projectLaunchServicePreferences.enabled) {
-        this.reconcileProjectLaunchServiceRuntime(this.projectLaunchServiceStatus);
+        this.reconcileProjectLaunchServiceRuntime(status);
         await this.reconcileRuntimeProcessState();
       }
-      return this.projectLaunchServiceStatus;
+      return status;
+    },
+
+    async verifyProjectLaunchServiceInstall(this: AppStore) {
+      const status = await bridge.verifyProjectLaunchServiceInstall();
+      this.projectLaunchServiceStatus = status;
+      return status;
+    },
+
+    async trustProjectLaunchServiceInstall(this: AppStore, options: { confirmed: true }) {
+      const status = await bridge.trustProjectLaunchServiceInstall(options);
+      this.projectLaunchServiceStatus = status;
+      return status;
     },
 
     async checkProjectLaunchServiceUpdate(this: AppStore) {
@@ -401,23 +409,7 @@ export const projectLaunchServiceActions = {
             state: "starting",
             message: "正在启动项目启动服务。",
           };
-          let installAlreadyVerified = false;
-          if (currentStatus.state === "installed" && currentStatus.installed && !currentStatus.running) {
-            const verified = await bridge.verifyProjectLaunchServiceInstall();
-            this.projectLaunchServiceStatus = verified;
-            if (verified.state !== "installed" || !verified.installed || verified.running) {
-              throw new Error(verified.message || "项目启动服务校验失败，无法启用服务模式。");
-            }
-            this.projectLaunchServiceStatus = {
-              ...verified,
-              state: "starting",
-              message: "正在启动项目启动服务。",
-            };
-            installAlreadyVerified = true;
-          }
-          const started = installAlreadyVerified
-            ? await bridge.startProjectLaunchService({ requireVerifiedInstall: false })
-            : await bridge.startProjectLaunchService();
+          const started = await bridge.startProjectLaunchService();
           this.projectLaunchServiceStatus = started;
           if (started.state !== "healthy" || !started.running) {
             throw new Error(started.message || "项目启动服务不可用，无法启用服务模式。");

@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createPinia, setActivePinia } from "pinia";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { createContext, runInContext } from "node:vm";
+import { join } from "node:path";
+import { loadPreload } from "../scripts/helpers/load-preload.mjs";
 import { getProjectBridge } from "../src/lib/projectBridge";
 import { dateKey } from "../src/lib/automationScheduler";
 import {
@@ -81,8 +81,7 @@ const loadPreloadBridge = (
     clearTimeout,
     window: sandboxWindow,
   };
-  createContext(sandbox);
-  runInContext(readFileSync(resolve("public/preload.js"), "utf8"), sandbox);
+  loadPreload(sandbox);
   if (!sandboxWindow.projectBridge) throw new Error("The real preload did not register projectBridge.");
   return sandboxWindow.projectBridge;
 };
@@ -179,8 +178,14 @@ describe("uTools preload UI preferences", () => {
       expect(bridge.saveUiPreferences(preferences)).toMatchObject({ ok: true });
       expect(bridge.loadUiPreferences()).toEqual(preferences);
 
+      const statePath = join(localDataDirectory, "local-state.v1.json");
+      if (process.platform !== "win32") {
+        expect(statSync(statePath).mode & 0o777).toBe(0o600);
+        chmodSync(statePath, 0o644);
+      }
       const restartedBridge = loadPreloadBridge(new Map(), undefined, environment);
       expect(restartedBridge.loadUiPreferences()).toEqual(preferences);
+      if (process.platform !== "win32") expect(statSync(statePath).mode & 0o777).toBe(0o600);
     } finally {
       rmSync(localDataDirectory, { recursive: true, force: true });
     }
@@ -232,12 +237,17 @@ describe("browser UI preferences fallback", () => {
       releaseUrl: "https://github.com/Wwyxa/utools-project-launch/releases",
       automationRevision: 0,
     };
+    const verifyProjectLaunchServiceInstall = vi.fn<ProjectBridge["verifyProjectLaunchServiceInstall"]>();
+    const trustProjectLaunchServiceInstall = vi.fn<ProjectBridge["trustProjectLaunchServiceInstall"]>();
+    const startProjectLaunchService = vi.fn(async () => healthyStatus);
     window.projectBridge = {
       ...getProjectBridge(),
       loadProjectLaunchServicePreferences: () => ({ schemaVersion: 1, enabled: false }),
       saveProjectLaunchServicePreferences,
-      getProjectLaunchServiceStatus: async () => healthyStatus,
-      startProjectLaunchService: async () => healthyStatus,
+      getProjectLaunchServiceStatus: async () => ({ ...healthyStatus, state: "installed", running: false }),
+      verifyProjectLaunchServiceInstall,
+      trustProjectLaunchServiceInstall,
+      startProjectLaunchService,
       stopProjectLaunchService,
       reconcileProjectLaunchService: async () => healthyStatus,
       syncProjectLaunchServiceAutomation,
@@ -247,8 +257,12 @@ describe("browser UI preferences fallback", () => {
     setActivePinia(createPinia());
     const store = useStore();
 
+    await store.refreshProjectLaunchServiceStatus();
     await store.setProjectLaunchServiceEnabled(true);
 
+    expect(verifyProjectLaunchServiceInstall).not.toHaveBeenCalled();
+    expect(trustProjectLaunchServiceInstall).not.toHaveBeenCalled();
+    expect(startProjectLaunchService.mock.calls).toEqual([[]]);
     expect(syncProjectLaunchServiceAutomation).toHaveBeenCalledWith(
       expect.objectContaining({ schemaVersion: 1, revision: 1 }),
     );
@@ -469,36 +483,58 @@ describe("Project Launch Service preload installation", () => {
   const createBridge = (serviceRoot: string, moduleOverrides: Record<string, unknown> = {}) =>
     loadPreloadBridge(new Map(), undefined, { UTOOLS_PROJECT_LAUNCH_LOCAL_DATA_DIR: serviceRoot }, moduleOverrides);
 
-  it("fails closed instead of starting an unverified executable during explicit enable", async () => {
+  it("requires confirmed trust for a manually placed executable and can install a release asset offline", async () => {
     const serviceRoot = mkdtempSync(join(tmpdir(), "utools-project-launch-service-"));
     const spawn = vi.fn(() => Object.assign(new EventEmitter(), { unref: vi.fn() }));
+    const https = { get: vi.fn() };
     try {
-      const bridge = createBridge(serviceRoot, { child_process: { spawn } });
-      const installed = await bridge.getProjectLaunchServiceStatus();
-      mkdirSync(installed.directoryPath, { recursive: true });
-      writeFileSync(installed.executablePath, binaryContents);
+      const bridge = createBridge(serviceRoot, { https, child_process: { spawn } });
+      const status = await bridge.getProjectLaunchServiceStatus();
+      const metadataPath = join(status.directoryPath, "install.json");
+      const releaseAssetPath = join(status.directoryPath, status.expectedAssetName);
+      mkdirSync(status.directoryPath, { recursive: true });
+      writeFileSync(status.executablePath, binaryContents);
 
-      await expect(bridge.startProjectLaunchService()).resolves.toMatchObject({
+      await expect(bridge.verifyProjectLaunchServiceInstall()).resolves.toMatchObject({ state: "unavailable" });
+      await expect(Reflect.apply(bridge.trustProjectLaunchServiceInstall, bridge, [{}])).resolves.toMatchObject({
         state: "unavailable",
-        installed: true,
-        running: false,
       });
+      await expect(Reflect.apply(bridge.startProjectLaunchService, bridge, [{ requireVerifiedInstall: false }]))
+        .resolves.toMatchObject({ state: "unavailable", installed: true, running: false });
+      expect(() => readFileSync(metadataPath)).toThrow();
+      expect(spawn).not.toHaveBeenCalled();
+
+      rmSync(status.executablePath);
+      writeFileSync(releaseAssetPath, binaryContents);
+      await expect(bridge.trustProjectLaunchServiceInstall({ confirmed: true })).resolves.toMatchObject({
+        state: "installed",
+        installed: true,
+      });
+      expect(readFileSync(status.executablePath)).toEqual(binaryContents);
+      expect(JSON.parse(readFileSync(metadataPath, "utf8"))).toMatchObject({
+        assetName: status.expectedAssetName,
+        sha256: createHash("sha256").update(binaryContents).digest("hex"),
+      });
+      expect(https.get).not.toHaveBeenCalled();
       expect(spawn).not.toHaveBeenCalled();
     } finally {
       rmSync(serviceRoot, { recursive: true, force: true });
     }
   });
 
-  it("keeps automatic startup fail-closed after executable replacement", async () => {
+  it("reuses the unchanged verification on automatic restart and rejects a replaced binary", async () => {
     const serviceRoot = mkdtempSync(join(tmpdir(), "utools-project-launch-service-"));
     const https = createProjectLaunchServiceDownloadHttps(binaryContents);
-    const spawn = vi.fn(() => Object.assign(new EventEmitter(), { unref: vi.fn() }));
+    const spawn = vi.fn((_executable: string) => { throw new Error("stubbed service launch"); });
+    const readFile = vi.fn(readFileSync);
+    const fs = { ...createRequire(import.meta.url)("fs"), readFileSync: readFile };
     try {
-      const bridge = createBridge(serviceRoot, { https, child_process: { spawn } });
+      const bridge = createBridge(serviceRoot, { fs, https, child_process: { spawn } });
 
       const installed = await bridge.downloadProjectLaunchService();
       const metadataPath = join(installed.directoryPath, "install.json");
-      expect(JSON.parse(readFileSync(metadataPath, "utf8"))).toEqual({
+      const originalMetadata = readFileSync(metadataPath, "utf8");
+      expect(JSON.parse(originalMetadata)).toEqual({
         schemaVersion: 1,
         assetName: installed.expectedAssetName,
         sha256: createHash("sha256").update(binaryContents).digest("hex"),
@@ -507,13 +543,39 @@ describe("Project Launch Service preload installation", () => {
         expect(statSync(metadataPath).mode & 0o077).toBe(0);
       }
 
-      writeFileSync(installed.executablePath, "replaced executable");
       bridge.saveProjectLaunchServicePreferences({ schemaVersion: 1, enabled: true });
-      const reconciled = await bridge.reconcileProjectLaunchService();
+      const reachedSpawn = { message: expect.stringContaining("stubbed service launch") };
+      await expect(bridge.startProjectLaunchService()).resolves.toMatchObject(reachedSpawn);
+      readFile.mockClear();
+      spawn.mockClear();
+      await expect(bridge.reconcileProjectLaunchService()).resolves.toMatchObject(reachedSpawn);
+      expect(readFile.mock.calls.some(([file]) => file === installed.executablePath)).toBe(false);
+      expect(spawn).toHaveBeenCalledOnce();
+      spawn.mockClear();
 
-      expect(reconciled).toMatchObject({ state: "unavailable", installed: true, running: false });
-      expect(reconciled.message).toContain("文件已变更");
+      const replacement = "replaced executable";
+      writeFileSync(installed.executablePath, replacement);
+      const reconciled = await bridge.reconcileProjectLaunchService();
+      const checked = await bridge.verifyProjectLaunchServiceInstall();
+      const started = await bridge.startProjectLaunchService();
+      for (const status of [checked, started, reconciled]) {
+        expect(status).toMatchObject({ state: "unavailable", installed: true, running: false });
+        expect(status.message).toContain("文件已变更");
+      }
+      expect(readFileSync(metadataPath, "utf8")).toBe(originalMetadata);
       expect(spawn).not.toHaveBeenCalled();
+
+      await expect(bridge.trustProjectLaunchServiceInstall({ confirmed: true })).resolves.toMatchObject({
+        state: "installed",
+      });
+      expect(JSON.parse(readFileSync(metadataPath, "utf8")).sha256).toBe(
+        createHash("sha256").update(replacement).digest("hex"),
+      );
+      await expect(bridge.startProjectLaunchService()).resolves.toMatchObject({
+        message: expect.stringContaining("stubbed service launch"),
+      });
+      expect(spawn).toHaveBeenCalledOnce();
+      expect(spawn.mock.calls[0]?.[0]).toBe(installed.executablePath);
       expect(https.get).toHaveBeenCalledTimes(3);
     } finally {
       rmSync(serviceRoot, { recursive: true, force: true });

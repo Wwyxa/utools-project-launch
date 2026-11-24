@@ -80,6 +80,12 @@ queries or cleanup. Shared records and policy survive service-directory deletion
 - Do not equate all items attempted with success, erase the ledger to hide failures,
   or log project contents in diagnostics.
 
+## Backups
+
+Check cloud quotas against the local inventory before writing and block writes
+while uTools pulls data. Exclude GitHub and AI credentials from exports. During
+restore, keep local credentials and their bound AI provider and endpoint.
+
 ## Verification
 
 - `tests/storageMigration.test.ts` covers the migration/service-stop interlock

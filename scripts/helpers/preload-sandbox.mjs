@@ -1,9 +1,17 @@
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { runInNewContext } from 'node:vm';
+import { createPreloadLoader } from './load-preload.mjs';
 
 const require = createRequire(import.meta.url);
-const preloadSource = readFileSync(new URL('../../public/preload.js', import.meta.url), 'utf8');
+const probes = {
+  'git.js': `Object.assign(globalThis, {
+    parseGitWorktreePorcelain, parseGitWorkspaceStatus, parseGitWorkspaceConfig, parseGitWorkspaceIndex,
+    isGitWorkspaceObjectId, runGitWorkspaceWorkerPool, runGitWorkspaceCommand, gitWorkspaceFailure,
+    gitWorkspacePathsEqual, chunkGitPathspecs, discardGitFile, discardGitFiles, readGitStatusEntries,
+    stageGitFiles, unstageGitFiles,
+  });`,
+  'git-diff.js': 'Object.assign(globalThis, { parseGitWorkingTreeFiles });',
+  'git-integration.js': 'Object.assign(globalThis, { gitIntegrationResult });',
+};
 
 export function createPreloadSandbox(moduleOverrides = {}) {
   const sandbox = {
@@ -35,6 +43,6 @@ export function createPreloadSandbox(moduleOverrides = {}) {
     },
   };
   sandbox.globalThis = sandbox;
-  runInNewContext(preloadSource, sandbox, { filename: 'public/preload.js' });
+  createPreloadLoader(sandbox, sandbox.require, probes)();
   return sandbox;
 }

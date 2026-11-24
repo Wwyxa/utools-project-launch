@@ -3,11 +3,11 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { gzipSync } from "node:zlib";
 import { createRequire } from "node:module";
-import { createContext, runInContext } from "node:vm";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { loadPreload } from "../scripts/helpers/load-preload.mjs";
+import { existsSync, rmSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { IconPackManifest, ProjectBridge } from "../src/types";
 
 const createManifest = (version: string): IconPackManifest => {
@@ -172,8 +172,7 @@ const loadPreloadBridge = (
     clearTimeout,
     window: sandboxWindow,
   };
-  createContext(sandbox);
-  runInContext(readFileSync(resolve("public/preload.js"), "utf8"), sandbox);
+  loadPreload(sandbox);
   if (!sandboxWindow.projectBridge) throw new Error("The real preload did not register projectBridge.");
   return sandboxWindow.projectBridge as ProjectBridge;
 };

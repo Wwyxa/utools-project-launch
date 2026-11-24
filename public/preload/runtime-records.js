@@ -1,3 +1,6 @@
+const { crypto, fs, path, pluginLocalDataDirectory, writeJsonFileAtomic } = require("./foundation.js");
+const localStateModule = require("./local-state.js");
+
 const runtimeRecordWriters = new Map();
 const runtimeRecordIdPattern = /^[0-9a-f]{32}$/;
 const runtimeRecordFlushBytes = 64 * 1024;
@@ -544,7 +547,7 @@ function saveRuntimeAutomationState(projectId, tasks) {
       writeJsonFileAtomic(runtimeAutomationStatePath(projectId), { schemaVersion: 1, projectId, tasks: next });
       return { ok: true };
     }, true);
-  } catch (error) { return localStateWriteError(error); }
+  } catch (error) { return localStateModule.localStateWriteError(error); }
 }
 
 function saveRuntimeAutomationExecution(execution) {
@@ -577,5 +580,28 @@ function saveRuntimeAutomationExecution(execution) {
         timestamp: execution.endedAt || new Date().toISOString() });
     }
     return writer.record.durableWriteError ? { ok: false, error: writer.record.durableWriteError } : { ok: true };
-  } catch (error) { return localStateWriteError(error); }
+  } catch (error) { return localStateModule.localStateWriteError(error); }
 }
+
+Object.assign(module.exports, {
+  appendRuntimeDiagnostic,
+  appendRuntimeRecordEvent,
+  beginRuntimeRecord,
+  clearRuntimeRecords,
+  flushRuntimeRecords,
+  getRuntimeRecordRetention,
+  listRuntimeRecords,
+  loadRuntimeAutomationState,
+  readRuntimeRecordLogPage,
+  readRuntimeRecordPolicy,
+  runtimeRecordIsActive,
+  runtimeRecordPath,
+  runtimeRecordReadJsonAsync,
+  runtimeRecordsDirectory,
+  saveRuntimeAutomationExecution,
+  saveRuntimeAutomationState,
+  updateRuntimeRecordRetention,
+  validateRuntimeRecordMetadata,
+  validateRuntimeRecordPolicy,
+  withRuntimeRecordMaintenance,
+});

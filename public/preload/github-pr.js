@@ -1,8 +1,16 @@
+const { gitCommitFieldSeparator, gitCommitRecordSeparator } = require("./foundation.js");
+const {
+  createGitReadFailure,
+  findGitRootAsyncResult,
+  runGitAsyncResult,
+  truncateGitDiff,
+} = require("./git.js");
+const { fetchGithubApi, markGithubTokenRejected, resolveGithubToken } = require("./github-auth.js");
+
 // GitHub Pull Request integration.
 // REST repository metadata + GraphQL PR templates / creation, plus a local
 // `git log base..head` context reader for title/description prefill and AI
-// generation. Reuses the github-auth.js token resolution and the git.js
-// command helpers from the shared preload scope.
+// generation. Reuses the GitHub credential and local Git command helpers.
 
 const githubPrRequestTimeoutMs = 15000;
 const githubPrMetadataCacheTtlMs = 5 * 60 * 1000;
@@ -65,46 +73,23 @@ function isGithubRateLimited(response) {
 }
 
 async function fetchGithubPrRequest(url, init = {}) {
-  const resolvedToken = await resolveGithubToken();
-  const attempt = (token) => {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), githubPrRequestTimeoutMs);
-    return fetch(url, {
-      ...init,
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(init.headers || {}),
-      },
-      signal: controller.signal,
-    }).finally(() => clearTimeout(timeout));
-  };
-
-  let response;
+  const credential = resolveGithubToken();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), githubPrRequestTimeoutMs);
   try {
-    response = await attempt(resolvedToken?.token);
+    const response = await fetchGithubApi(url, {
+      ...init,
+      headers: init.body ? { 'Content-Type': 'application/json' } : {},
+      signal: controller.signal,
+    }, credential?.token);
+    if (response.status === 401 && credential) markGithubTokenRejected(credential);
+    return response;
   } catch (error) {
     const failure = error?.name === 'AbortError' ? '请求 GitHub 超时，请稍后重试。' : '无法连接 GitHub，请检查网络后重试。';
     throw githubPrFailure('network-error', failure);
+  } finally {
+    clearTimeout(timeout);
   }
-  // A 401 means the resolved credential is dead: mark it rejected so the next
-  // resolution skips it, then retry once with the refreshed credential.
-  if (response.status === 401 && resolvedToken?.token) {
-    markGithubTokenRejected(resolvedToken.token);
-    const retryToken = await resolveGithubToken();
-    try {
-      response = await attempt(retryToken?.token);
-    } catch (error) {
-      const failure = error?.name === 'AbortError' ? '请求 GitHub 超时，请稍后重试。' : '无法连接 GitHub，请检查网络后重试。';
-      throw githubPrFailure('network-error', failure);
-    }
-    if (response.status === 401) {
-      markGithubTokenRejected(retryToken.token);
-    }
-  }
-  return response;
 }
 
 async function readGithubPrResponseJson(response) {
@@ -154,7 +139,8 @@ async function readGithubRepositoryMetadataResult(owner, repository) {
     return { ok: false, value: null, failure: githubPrFailure('invalid-repository', 'GitHub 仓库名称无效。') };
   }
 
-  const cacheKey = `${normalizedOwner}/${normalizedRepository}`.toLowerCase();
+  const credentialRevision = resolveGithubToken()?.revision;
+  const cacheKey = `${credentialRevision ?? 'anonymous'}:${normalizedOwner}/${normalizedRepository}`.toLowerCase();
   const cached = githubPrRepositoryMetadataCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return { ok: true, value: cached.value };
@@ -586,3 +572,12 @@ async function readGithubPrContextResult(projectPath, options = {}) {
     },
   };
 }
+
+Object.assign(module.exports, {
+  createGithubPullRequest,
+  readGithubOpenPullRequestResult,
+  readGithubPrContextResult,
+  readGithubPullRequestTemplatesResult,
+  readGithubRepositoryMetadataResult,
+  updateGithubPullRequest,
+});
