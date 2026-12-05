@@ -47,7 +47,8 @@ or a real filesystem/process; the developer performs interactive checks.
 Keep tests proportional to regression risk and maintenance cost. Retain safety
 boundaries, core workflows, nontrivial parsing/transformation, persistence,
 async ordering/completion, and frontend/preload/service contracts. A UI-related
-test is useful when it protects behavior, not just appearance.
+test is useful when it protects behavior, not just appearance. When a test is
+optional rather than required by these risks, leave it out.
 
 - Prefer a few independent, representative cases in existing suites. Include
   relevant failures and edge cases; add a bug regression when recurrence is

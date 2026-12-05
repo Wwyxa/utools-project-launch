@@ -394,7 +394,7 @@ function createMeasuredBridge() {
     require(moduleName) {
       if (moduleName === "electron") {
         return {
-          shell: { openExternal: () => Promise.resolve(), openPath: () => Promise.resolve(), showItemInFolder() {} },
+          shell: { openExternal: () => Promise.resolve(), openPath: () => Promise.resolve() },
         };
       }
       if (moduleName === "child_process" || moduleName === "node:child_process") return childProcess;

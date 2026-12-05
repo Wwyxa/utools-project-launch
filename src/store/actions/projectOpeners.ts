@@ -12,7 +12,7 @@ export const projectOpenersActions = {
         return;
       }
 
-      await bridge.showItemInFolder(project.path);
+      await bridge.showInFileManager(project.path);
     },
 
     async showGitRepositoryInFolder(this: AppStore, projectId: string, target: ProjectGitRepositoryTarget) {
@@ -25,7 +25,7 @@ export const projectOpenersActions = {
         this.addLog(projectId, createLogEntry("Git repository path is unavailable.", "WARN"));
         return;
       }
-      await bridge.showItemInFolder(context.repositoryPath);
+      await bridge.showInFileManager(context.repositoryPath);
     },
 
     async openGitRepositoryInTerminal(this: AppStore, projectId: string, target: ProjectGitRepositoryTarget) {

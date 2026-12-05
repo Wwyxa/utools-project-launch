@@ -57,7 +57,6 @@ const sandbox = {
         shell: {
           openExternal: () => Promise.resolve(),
           openPath: () => Promise.resolve(),
-          showItemInFolder() {},
         },
       };
     }

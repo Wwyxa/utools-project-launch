@@ -1681,7 +1681,7 @@ const fallbackBridge: ProjectBridge = {
       window.open(normalizedPath.startsWith("//") ? `https:${normalizedPath}` : normalizedPath, "_blank", "noopener");
     }
   },
-  async showItemInFolder(): Promise<void> {
+  async showInFileManager(): Promise<void> {
     return undefined;
   },
 };

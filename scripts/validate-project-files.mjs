@@ -12,7 +12,7 @@ const preloadPackageScope = JSON.parse(fs.readFileSync(path.join(repoRoot, "publ
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "project-files-"));
 const projectRoot = path.join(fixtureRoot, "project");
 const outsideRoot = path.join(fixtureRoot, "outside");
-const revealedPaths = [];
+const openedDirectories = [];
 
 assert.equal(pluginManifest.preload, "preload.js", "uTools only accepts a .js preload entry");
 assert.equal(
@@ -40,8 +40,7 @@ const {
   electron: {
     shell: {
       openExternal: () => Promise.resolve(),
-      openPath: () => Promise.resolve(),
-      showItemInFolder: (targetPath) => revealedPaths.push(targetPath),
+      openPath: (targetPath) => openedDirectories.push(targetPath),
     },
   },
 });
@@ -149,7 +148,7 @@ try {
   }
 
   bridge.showProjectEntryInFolder(projectRoot, "src/target-two.txt");
-  assert.equal(revealedPaths.at(-1), fs.realpathSync(path.join(projectRoot, "src", "target-two.txt")));
+  assert.equal(openedDirectories.at(-1), fs.realpathSync(path.join(projectRoot, "src")));
   assert.throws(() => bridge.showProjectEntryInFolder(projectRoot, "../outside/outside.txt"));
 
   const openWithRelativePath = "src/a 'quoted' $ file.txt";

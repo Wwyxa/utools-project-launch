@@ -166,6 +166,19 @@ function openPath(targetPath) {
   return shell.openPath(expandPath(normalizedPath));
 }
 
+// shell.showItemInFolder always reveals in Windows Explorer on Windows, so the
+// system file manager is opened through the default folder handler instead.
+// Third-party file managers can take over this way, but the entry is not selected.
+function showInFileManager(targetPath) {
+  const target = expandPath(String(targetPath || "").trim());
+  try {
+    const directory = fs.statSync(target).isDirectory() ? target : path.dirname(target);
+    return shell.openPath(directory);
+  } catch (error) {
+    return Promise.resolve("");
+  }
+}
+
 function toStoredProject(project, index = 0) {
   const visibility = project.visibility === "private" ? "private" : "public";
   return {
@@ -1101,7 +1114,7 @@ function deleteProjectEntry(projectPath, relativePath) {
 
 function showProjectEntryInFolder(projectPath, relativePath) {
   const resolved = resolveCanonicalProjectEntry(projectPath, relativePath, true);
-  shell.showItemInFolder(resolved.targetPath);
+  return showInFileManager(resolved.targetPath);
 }
 
 function runFileApplicationCommand(executable, args, options = {}) {
@@ -1449,6 +1462,7 @@ Object.assign(module.exports, {
   renameProjectEntry,
   resolveProjectChild,
   searchProjectFiles,
+  showInFileManager,
   showProjectEntryInFolder,
   storedValueEquals,
   toPlainJson,

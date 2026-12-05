@@ -22,7 +22,6 @@ const {
 } = require("./data-tools.js");
 const { detectEnvironmentTool } = require("./environment-tools.js");
 const {
-  expandPath,
   getBuiltinEnvironmentTools,
   recordStartupTiming,
   shell,
@@ -188,6 +187,7 @@ const {
   readProjects,
   renameProjectEntry,
   searchProjectFiles,
+  showInFileManager,
   showProjectEntryInFolder,
   writeProjectFile,
   writeStoredProjects,
@@ -397,7 +397,7 @@ window.projectBridge = {
   saveRuntimeAutomationState,
   saveRuntimeAutomationExecution,
   openPath,
-  showItemInFolder: (targetPath) => shell.showItemInFolder(expandPath(targetPath)),
+  showInFileManager,
 };
 
 recordStartupTiming("preload-bridge-ready");

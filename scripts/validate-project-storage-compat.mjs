@@ -217,7 +217,6 @@ function createBridge({
           shell: {
             openExternal: () => Promise.resolve(),
             openPath: () => Promise.resolve(),
-            showItemInFolder: () => undefined,
           },
         };
       }

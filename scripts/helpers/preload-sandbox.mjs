@@ -30,7 +30,7 @@ export function createPreloadSandbox(moduleOverrides = {}) {
       if (Object.hasOwn(moduleOverrides, moduleName)) return moduleOverrides[moduleName];
       if (moduleName === 'electron') {
         return {
-          shell: { openExternal: () => Promise.resolve(), openPath: () => Promise.resolve(), showItemInFolder() {} },
+          shell: { openExternal: () => Promise.resolve(), openPath: () => Promise.resolve() },
         };
       }
       return require(moduleName);

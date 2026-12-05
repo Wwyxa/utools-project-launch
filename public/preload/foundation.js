@@ -39,7 +39,6 @@ const unavailableElectronShell = {
     throw new Error("Electron shell API is unavailable.");
   },
   openPath: async () => "Electron shell API is unavailable.",
-  showItemInFolder() {},
 };
 let shell = unavailableElectronShell;
 try {

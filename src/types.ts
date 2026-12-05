@@ -2257,5 +2257,5 @@ export interface ProjectBridge {
   ): Promise<ProjectBridgeSendInputResult>;
   stopAllProcesses(): Promise<void>;
   openPath(path: string): Promise<void>;
-  showItemInFolder(path: string): Promise<void>;
+  showInFileManager(path: string): Promise<void>;
 }

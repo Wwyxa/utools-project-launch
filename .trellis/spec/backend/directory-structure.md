@@ -19,6 +19,11 @@ Keep native implementations here. Vue calls Pinia, Pinia calls
 `src/lib/projectBridge.ts`, and that adapter selects preload or browser fallback.
 Keep shared contracts in `src/types.ts`; do not expose raw Node modules to UI.
 
+Open folders through `showInFileManager` in `projects.js`, never
+`shell.showItemInFolder` or `utools.shellShowItemInFolder`: on Windows those
+always open Windows Explorer, so third-party file managers cannot take over.
+The trade-off is that the entry is not selected.
+
 `public/plugin.json` declares `preload.js`. `public/package.json` supplies the
 CommonJS boundary. Copy preload files verbatim into the release.
 
