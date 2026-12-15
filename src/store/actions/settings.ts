@@ -294,17 +294,15 @@ export const settingsActions = {
   saveBuiltinEnvironmentToolOverride(
     this: AppStore,
     key: EnvironmentToolKey,
-    input: Pick<CustomEnvironmentToolInput, "command" | "versionArgs">,
+    input: Pick<CustomEnvironmentToolInput, "command">,
   ) {
     const definition = this.builtinEnvironmentTools.find((tool) => tool.key === key);
     const validation = validateCustomEnvironmentToolInput({ name: definition?.name || "", ...input });
     if (!definition || !validation.value) return { ok: false as const, errors: validation.errors };
-    const matchesDefault =
-      validation.value.command === definition.command &&
-      JSON.stringify(validation.value.versionArgs) === JSON.stringify(definition.versionArgs);
+    const matchesDefault = validation.value.command === definition.command;
     const override: BuiltinEnvironmentToolOverride | null = matchesDefault
       ? null
-      : { key, command: validation.value.command, versionArgs: validation.value.versionArgs };
+      : { key, command: validation.value.command };
     this.environmentPreferences = {
       ...this.environmentPreferences,
       builtinOverrides: [

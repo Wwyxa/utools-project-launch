@@ -315,7 +315,7 @@ export interface AppActions {
   deleteCustomEnvironmentTool(id: string): void;
   saveBuiltinEnvironmentToolOverride(
     key: EnvironmentToolKey,
-    input: Pick<CustomEnvironmentToolInput, "command" | "versionArgs">,
+    input: Pick<CustomEnvironmentToolInput, "command">,
   ):
     | { ok: false; errors: Partial<Record<keyof CustomEnvironmentToolInput, string>>; override?: undefined }
     | { ok: true; override: BuiltinEnvironmentToolOverride | null; errors?: undefined };

@@ -4,10 +4,10 @@ const {
   execFile,
   normalizeBuiltinEnvironmentToolOverride,
   normalizeCustomEnvironmentTool,
+  parseEnvironmentArguments,
   path,
   spawn,
 } = require("./foundation.js");
-const { quoteShellToken } = require("./platform.js");
 
 const windowsNativeCommandPattern = /\.(?:com|exe)$/i;
 const windowsCommandShimPattern = /\.(?:bat|cmd)$/i;
@@ -96,10 +96,6 @@ function runToolCommand(command, args, direct = false) {
     const start = async () => {
       try {
         const resolvedCommand = direct ? await resolveWindowsDirectCommand(command) : command;
-        const commandLine =
-          process.platform === "win32"
-            ? [command, ...args].join(" ")
-            : [command, ...args].map(quoteShellToken).join(" ");
         const spawnOptions = { stdio: ["ignore", "pipe", "pipe"], windowsHide: true };
         const usesWindowsShim =
           direct && process.platform === "win32" && windowsCommandShimPattern.test(resolvedCommand);
@@ -112,12 +108,7 @@ function runToolCommand(command, args, direct = false) {
         }
         const child = usesWindowsShim
           ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/c", resolvedCommand, ...args], spawnOptions)
-          : direct && process.platform === "win32"
-            ? spawn(resolvedCommand, args, spawnOptions)
-            : (() => {
-                const invocation = shellCommandInvocation(commandLine);
-                return spawn(invocation.executable, invocation.args, spawnOptions);
-              })();
+          : spawn(resolvedCommand, args, spawnOptions);
         timeout = setTimeout(() => {
           timedOut = true;
           child.kill();
@@ -173,9 +164,21 @@ async function detectEnvironmentTool(request) {
     };
   }
   const command = override?.command || builtin?.command || custom.command;
-  const versionArgs = override?.versionArgs || builtin?.versionArgs || custom.versionArgs;
-  const direct = Boolean(override || custom);
-  const versionResult = await runToolCommand(command, versionArgs, direct);
+  const commandArguments = parseEnvironmentArguments(command);
+  if (!commandArguments?.length || !commandArguments[0]) {
+    return {
+      key,
+      name,
+      status: "error",
+      version: "",
+      executablePath: "",
+      checkedAt,
+      error: "Invalid environment tool configuration.",
+    };
+  }
+  const [executable, ...versionArgs] = commandArguments;
+  const direct = true;
+  const versionResult = await runToolCommand(executable, versionArgs, direct);
   if (versionResult.error || versionResult.status !== 0) {
     return {
       key,
@@ -187,7 +190,10 @@ async function detectEnvironmentTool(request) {
       error: versionResult.error?.message || String(versionResult.stderr || "Command not found").trim(),
     };
   }
-  const [pathCommand, ...pathArgs] = builtin?.pathArgs || [process.platform === "win32" ? "where" : "which", command];
+  const [pathCommand, ...pathArgs] = builtin?.pathArgs || [
+    process.platform === "win32" ? "where" : "which",
+    executable,
+  ];
   const pathResult = await runToolCommand(pathCommand, pathArgs, direct);
   const versionOutput = [versionResult.stdout, versionResult.stderr]
     .map((output) => String(output || "").trim())

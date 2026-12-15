@@ -15,6 +15,7 @@ successful empty values or throw raw process errors into templates.
 - Launch results distinguish `launched: false` from a spawned process. Validate
   paths and selected launchers before spawning; a failed selection does not
   silently try another application.
+- Environment detection stores one complete command (executable plus arguments). Normalize legacy `command` + `versionArgs` records on read; tokenize quotes/escapes and execute argv directly, preserving empty arguments and never evaluating paths as shell code.
 - Custom launchers preserve quoted/empty arguments and substitute path placeholders
   after tokenization. Windows resolves bare commands with `where.exe`, skipping
   extensionless shims; batch launchers use literal argument transport. macOS

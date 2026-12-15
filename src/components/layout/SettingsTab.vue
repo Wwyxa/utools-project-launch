@@ -46,11 +46,7 @@ import BackupTools from "./BackupTools.vue";
 import { showActionStatus } from "../common/actionStatus";
 import { getProjectBridge } from "../../lib/projectBridge";
 import { VSCODE_ICON_PACK_ID } from "../../lib/fileIconTheme";
-import {
-  formatEnvironmentArguments,
-  parseEnvironmentArguments,
-  type CustomEnvironmentToolErrors,
-} from "../../lib/environmentTools";
+import type { CustomEnvironmentToolErrors } from "../../lib/environmentTools";
 import type {
   AiProviderKind,
   DefaultTerminalKind,
@@ -122,7 +118,7 @@ const environmentDialogOpen = ref(false);
 const editingBuiltinEnvironmentKey = ref<EnvironmentToolKey | null>(null);
 const editingCustomEnvironmentId = ref<string | null>(null);
 const pendingDeleteCustomEnvironmentId = ref<string | null>(null);
-const customEnvironmentDraft = ref({ name: "", command: "", versionArgs: "--version" });
+const customEnvironmentDraft = ref({ name: "", command: "" });
 const customEnvironmentErrors = ref<CustomEnvironmentToolErrors>({});
 const externalApplicationDialogOpen = ref(false);
 const editingExternalApplicationId = ref<string | null>(null);
@@ -266,7 +262,6 @@ type EnvironmentSettingsCard = {
   key: string;
   name: string;
   command: string;
-  versionArgs: string[];
   enabled: boolean;
   modified: boolean;
 };
@@ -279,7 +274,6 @@ const environmentCards = computed<EnvironmentSettingsCard[]>(() => [
       key: definition.key,
       name: definition.name,
       command: override?.command || definition.command,
-      versionArgs: override?.versionArgs || definition.versionArgs,
       enabled: store.environmentPreferences.enabledToolKeys.includes(definition.key),
       modified: Boolean(override),
     };
@@ -289,7 +283,6 @@ const environmentCards = computed<EnvironmentSettingsCard[]>(() => [
     key: tool.id,
     name: tool.name,
     command: tool.command,
-    versionArgs: tool.versionArgs,
     enabled: tool.enabled,
     modified: false,
   })),
@@ -867,24 +860,17 @@ const openEnvironmentDialog = (tool?: EnvironmentSettingsCard) => {
   customEnvironmentDraft.value = {
     name: tool?.name || "",
     command: tool?.command || "",
-    versionArgs: tool ? formatEnvironmentArguments(tool.versionArgs) : "--version",
   };
   customEnvironmentErrors.value = {};
   environmentDialogOpen.value = true;
 };
 
 const saveEnvironment = () => {
-  const versionArgs = parseEnvironmentArguments(customEnvironmentDraft.value.versionArgs);
-  if (!versionArgs) {
-    customEnvironmentErrors.value = { versionArgs: "unsafe" };
-    return;
-  }
-  const input = { ...customEnvironmentDraft.value, versionArgs };
   const result = editingBuiltinEnvironmentKey.value
-    ? store.saveBuiltinEnvironmentToolOverride(editingBuiltinEnvironmentKey.value, input)
+    ? store.saveBuiltinEnvironmentToolOverride(editingBuiltinEnvironmentKey.value, customEnvironmentDraft.value)
     : editingCustomEnvironmentId.value
-      ? store.updateCustomEnvironmentTool(editingCustomEnvironmentId.value, input)
-      : store.addCustomEnvironmentTool(input);
+      ? store.updateCustomEnvironmentTool(editingCustomEnvironmentId.value, customEnvironmentDraft.value)
+      : store.addCustomEnvironmentTool(customEnvironmentDraft.value);
   if (!result.ok) {
     customEnvironmentErrors.value = result.errors;
     return;
@@ -926,8 +912,7 @@ const setEnvironmentCardEnabled = (card: EnvironmentSettingsCard, enabled: boole
   else store.setCustomEnvironmentToolEnabled(card.key, enabled);
 };
 
-const environmentCommandSummary = (card: EnvironmentSettingsCard) =>
-  [card.command, formatEnvironmentArguments(card.versionArgs)].filter(Boolean).join(" ");
+const environmentCommandSummary = (card: EnvironmentSettingsCard) => card.command;
 
 const customEnvironmentErrorText = (field: keyof CustomEnvironmentToolErrors) => {
   const code = customEnvironmentErrors.value[field];
@@ -2501,7 +2486,7 @@ watch(
           </span>
         </div>
       </template>
-      <div class="grid gap-2 sm:grid-cols-2">
+      <div class="grid gap-3">
         <label class="min-w-0 text-xs font-semibold text-on-surface-variant">
           {{ t.settings.environmentName }}
           <span
@@ -2537,19 +2522,6 @@ watch(
           </span>
         </label>
       </div>
-      <label class="block text-xs font-semibold text-on-surface-variant">
-        {{ t.settings.environmentVersionArgs }}
-        <input
-          v-model="customEnvironmentDraft.versionArgs"
-          class="ui-field mt-1 w-full font-mono text-sm font-normal text-on-surface"
-          :class="customEnvironmentErrors.versionArgs && 'border-status-error'"
-          autocomplete="off"
-          :placeholder="t.settings.environmentVersionArgsPlaceholder"
-        />
-        <span v-if="customEnvironmentErrors.versionArgs" class="mt-0.5 block text-[10px] text-status-error">
-          {{ customEnvironmentErrorText("versionArgs") }}
-        </span>
-      </label>
       <template #footer-left>
         <button
           v-if="editingBuiltinEnvironmentKey && editingBuiltinHasOverride"

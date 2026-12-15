@@ -196,56 +196,47 @@ const defaultAiPromptModes = [
 const environmentTools = {
   node: {
     name: "Node.js",
-    command: "node",
-    versionArgs: ["--version"],
+    command: "node --version",
     pathArgs: process.platform === "win32" ? ["where", "node"] : ["which", "node"],
   },
   npm: {
     name: "npm",
-    command: "npm",
-    versionArgs: ["--version"],
+    command: "npm --version",
     pathArgs: process.platform === "win32" ? ["where", "npm"] : ["which", "npm"],
   },
   pnpm: {
     name: "pnpm",
-    command: "pnpm",
-    versionArgs: ["--version"],
+    command: "pnpm --version",
     pathArgs: process.platform === "win32" ? ["where", "pnpm"] : ["which", "pnpm"],
   },
   yarn: {
     name: "Yarn",
-    command: "yarn",
-    versionArgs: ["--version"],
+    command: "yarn --version",
     pathArgs: process.platform === "win32" ? ["where", "yarn"] : ["which", "yarn"],
   },
   python: {
     name: "Python",
-    command: process.platform === "win32" ? "python" : "python3",
-    versionArgs: ["--version"],
+    command: `${process.platform === "win32" ? "python" : "python3"} --version`,
     pathArgs: process.platform === "win32" ? ["where", "python"] : ["which", "python3"],
   },
   pip: {
     name: "pip",
-    command: process.platform === "win32" ? "pip" : "pip3",
-    versionArgs: ["--version"],
+    command: `${process.platform === "win32" ? "pip" : "pip3"} --version`,
     pathArgs: process.platform === "win32" ? ["where", "pip"] : ["which", "pip3"],
   },
   go: {
     name: "Go",
-    command: "go",
-    versionArgs: ["version"],
+    command: "go version",
     pathArgs: process.platform === "win32" ? ["where", "go"] : ["which", "go"],
   },
   git: {
     name: "Git",
-    command: "git",
-    versionArgs: ["--version"],
+    command: "git --version",
     pathArgs: process.platform === "win32" ? ["where", "git"] : ["which", "git"],
   },
   docker: {
     name: "Docker",
-    command: "docker",
-    versionArgs: ["--version"],
+    command: "docker --version",
     pathArgs: process.platform === "win32" ? ["where", "docker"] : ["which", "docker"],
   },
 };
@@ -754,12 +745,77 @@ function getDefaultEnvironmentPreferences() {
   };
 }
 
+function parseEnvironmentArguments(value) {
+  const tokens = [];
+  let token = "";
+  let quote = "";
+  let escaping = false;
+  let started = false;
+  const input = value.trim();
+  for (let index = 0; index < input.length; index += 1) {
+    const character = input[index];
+    if (escaping) {
+      token += character;
+      escaping = false;
+      started = true;
+    } else if (
+      character === "\\" &&
+      input[index + 1] !== undefined &&
+      (input[index + 1] === quote ||
+        (quote && input[index + 1] === "\\") ||
+        (!quote && /[\\\s"']/.test(input[index + 1])))
+    ) {
+      escaping = true;
+      started = true;
+    } else if (quote) {
+      if (character === quote) quote = "";
+      else token += character;
+      started = true;
+    } else if (character === '"' || character === "'") {
+      quote = character;
+      started = true;
+    } else if (/\s/.test(character)) {
+      if (started) {
+        tokens.push(token);
+        token = "";
+        started = false;
+      }
+    } else {
+      token += character;
+      started = true;
+    }
+  }
+  if (quote || escaping) return null;
+  if (started) tokens.push(token);
+  return tokens;
+}
+
+function formatEnvironmentArgument(argument) {
+  return /\s|["'\\]/.test(argument) ? JSON.stringify(argument) : argument;
+}
+
+function normalizeEnvironmentCommand(value) {
+  const command = typeof value.command === "string" ? value.command.trim() : "";
+  if (value.versionArgs === undefined) return command;
+  if (!command || !Array.isArray(value.versionArgs)) return "";
+  if (value.versionArgs.some((argument) => typeof argument !== "string")) return "";
+  return [command, ...value.versionArgs.map((argument) => argument.trim())]
+    .map(formatEnvironmentArgument)
+    .join(" ")
+    .trim();
+}
+
+function validEnvironmentCommand(command) {
+  const args = command ? parseEnvironmentArguments(command) : null;
+  const unsafe = /[|&;<>`\r\n\u0000-\u001f\u007f]|\$\(|\$\{/;
+  return Boolean(args?.length && args[0] && !unsafe.test(command));
+}
+
 function getBuiltinEnvironmentTools() {
   return Object.entries(environmentTools).map(([key, tool]) => ({
     key,
     name: tool.name,
     command: tool.command,
-    versionArgs: [...tool.versionArgs],
   }));
 }
 
@@ -767,43 +823,24 @@ function normalizeCustomEnvironmentTool(value) {
   if (!value || typeof value !== "object") return null;
   const id = typeof value.id === "string" ? value.id.trim() : "";
   const name = typeof value.name === "string" ? value.name.trim() : "";
-  const command = typeof value.command === "string" ? value.command.trim() : "";
-  const versionArgs = Array.isArray(value.versionArgs)
-    ? value.versionArgs.map((argument) => (typeof argument === "string" ? argument.trim() : null))
-    : null;
-  const unsafe = /[|&;<>`\r\n\u0000-\u001f\u007f]|\$\(|\$\{/;
+  const command = normalizeEnvironmentCommand(value);
   if (
     !id ||
     Object.prototype.hasOwnProperty.call(environmentTools, id) ||
     !name ||
-    !command ||
-    !versionArgs ||
-    unsafe.test(command) ||
-    versionArgs.some((argument) => !argument || unsafe.test(argument))
+    !validEnvironmentCommand(command)
   ) {
     return null;
   }
-  return { id, name, command, versionArgs, enabled: value.enabled !== false };
+  return { id, name, command, enabled: value.enabled !== false };
 }
 
 function normalizeBuiltinEnvironmentToolOverride(value) {
   if (!value || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(environmentTools, value.key)) {
     return null;
   }
-  const command = typeof value.command === "string" ? value.command.trim() : "";
-  const versionArgs = Array.isArray(value.versionArgs)
-    ? value.versionArgs.map((argument) => (typeof argument === "string" ? argument.trim() : null))
-    : null;
-  const unsafe = /[|&;<>`\r\n\u0000-\u001f\u007f]|\$\(|\$\{/;
-  if (
-    !command ||
-    !versionArgs ||
-    unsafe.test(command) ||
-    versionArgs.some((argument) => !argument || unsafe.test(argument))
-  ) {
-    return null;
-  }
-  return { key: value.key, command, versionArgs };
+  const command = normalizeEnvironmentCommand(value);
+  return validEnvironmentCommand(command) ? { key: value.key, command } : null;
 }
 
 function normalizeEnvironmentPreferences(value) {
@@ -978,6 +1015,7 @@ Object.assign(module.exports, {
   normalizeBuiltinEnvironmentToolOverride,
   normalizeConfiguredDirectory,
   normalizeCustomEnvironmentTool,
+  parseEnvironmentArguments,
   normalizeEnvironmentPreferences,
   normalizeExternalApplicationPreferences,
   normalizeTerminalPreferences,

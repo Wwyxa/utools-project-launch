@@ -1100,9 +1100,7 @@ const fallbackBridge: ProjectBridge = {
     return writeStoredEnvironmentPreferences(preferences);
   },
   loadBuiltinEnvironmentTools() {
-    return BUILTIN_ENVIRONMENT_TOOLS.map(
-      (tool): EnvironmentToolDefinition => ({ ...tool, versionArgs: [...tool.versionArgs] }),
-    );
+    return BUILTIN_ENVIRONMENT_TOOLS.map((tool): EnvironmentToolDefinition => ({ ...tool }));
   },
   async detectEnvironmentTool(request: EnvironmentToolRequest) {
     const key = request.kind === "custom" ? request.id : request.key;

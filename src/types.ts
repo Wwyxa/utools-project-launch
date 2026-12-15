@@ -483,20 +483,17 @@ export interface EnvironmentToolDefinition {
   key: EnvironmentToolKey;
   name: string;
   command: string;
-  versionArgs: string[];
 }
 
 export interface BuiltinEnvironmentToolOverride {
   key: EnvironmentToolKey;
   command: string;
-  versionArgs: string[];
 }
 
 export interface CustomEnvironmentTool {
   id: string;
   name: string;
   command: string;
-  versionArgs: string[];
   enabled: boolean;
 }
 
@@ -522,14 +519,12 @@ export type EnvironmentToolRequest =
       kind: "builtin-override";
       key: EnvironmentToolKey;
       command: string;
-      versionArgs: string[];
     }
   | {
       kind: "custom";
       id: string;
       name: string;
       command: string;
-      versionArgs: string[];
     };
 
 export interface AiPreferences {

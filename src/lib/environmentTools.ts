@@ -8,15 +8,15 @@ import type {
 const fallbackPythonCommand = globalThis.navigator?.platform?.toLowerCase().includes("win") ? "python" : "python3";
 
 export const BUILTIN_ENVIRONMENT_TOOLS: EnvironmentToolDefinition[] = [
-  { key: "node", name: "Node.js", command: "node", versionArgs: ["--version"] },
-  { key: "npm", name: "npm", command: "npm", versionArgs: ["--version"] },
-  { key: "pnpm", name: "pnpm", command: "pnpm", versionArgs: ["--version"] },
-  { key: "yarn", name: "Yarn", command: "yarn", versionArgs: ["--version"] },
-  { key: "python", name: "Python", command: fallbackPythonCommand, versionArgs: ["--version"] },
-  { key: "pip", name: "pip", command: fallbackPythonCommand === "python" ? "pip" : "pip3", versionArgs: ["--version"] },
-  { key: "go", name: "Go", command: "go", versionArgs: ["version"] },
-  { key: "git", name: "Git", command: "git", versionArgs: ["--version"] },
-  { key: "docker", name: "Docker", command: "docker", versionArgs: ["--version"] },
+  { key: "node", name: "Node.js", command: "node --version" },
+  { key: "npm", name: "npm", command: "npm --version" },
+  { key: "pnpm", name: "pnpm", command: "pnpm --version" },
+  { key: "yarn", name: "Yarn", command: "yarn --version" },
+  { key: "python", name: "Python", command: `${fallbackPythonCommand} --version` },
+  { key: "pip", name: "pip", command: `${fallbackPythonCommand === "python" ? "pip" : "pip3"} --version` },
+  { key: "go", name: "Go", command: "go version" },
+  { key: "git", name: "Git", command: "git --version" },
+  { key: "docker", name: "Docker", command: "docker --version" },
 ];
 
 const shellOperatorPattern = /[|&;<>`\r\n\u0000-\u001f\u007f]|\$\(|\$\{/;
@@ -31,26 +31,34 @@ const environmentVersionLabelPattern = new RegExp(
 export interface CustomEnvironmentToolInput {
   name: string;
   command: string;
-  versionArgs: string[];
 }
 
 export type CustomEnvironmentToolErrors = Partial<Record<keyof CustomEnvironmentToolInput, string>>;
+
+function normalizeEnvironmentCommand(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const candidate = value as { command?: unknown; versionArgs?: unknown };
+  const command = typeof candidate.command === "string" ? candidate.command.trim() : "";
+  if (candidate.versionArgs === undefined) return command || null;
+  if (!command || !Array.isArray(candidate.versionArgs)) return null;
+  if (candidate.versionArgs.some((argument) => typeof argument !== "string")) return null;
+  return [command, ...candidate.versionArgs.map((argument) => argument.trim())]
+    .map((argument) => (/\s|["'\\]/.test(argument) ? JSON.stringify(argument) : argument))
+    .join(" ")
+    .trim();
+}
 
 export function validateCustomEnvironmentToolInput(input: CustomEnvironmentToolInput): {
   value?: CustomEnvironmentToolInput;
   errors: CustomEnvironmentToolErrors;
 } {
-  const value = {
-    name: input.name.trim(),
-    command: input.command.trim(),
-    versionArgs: input.versionArgs.map((argument) => argument.trim()),
-  };
+  const value = { name: input.name.trim(), command: input.command.trim() };
   const errors: CustomEnvironmentToolErrors = {};
+  const commandArguments = value.command ? parseEnvironmentArguments(value.command) : null;
   if (!value.name) errors.name = "required";
   if (!value.command) errors.command = "required";
-  if (value.command && shellOperatorPattern.test(value.command)) errors.command = "unsafe";
-  if (value.versionArgs.some((argument) => !argument || shellOperatorPattern.test(argument))) {
-    errors.versionArgs = "unsafe";
+  else if (!commandArguments?.length || !commandArguments[0] || shellOperatorPattern.test(value.command)) {
+    errors.command = "unsafe";
   }
   return Object.keys(errors).length > 0 ? { errors } : { value, errors };
 }
@@ -127,18 +135,13 @@ export function normalizeCustomEnvironmentTool(value: unknown): CustomEnvironmen
   if (!value || typeof value !== "object") return null;
   const candidate = value as Partial<CustomEnvironmentTool>;
   const id = typeof candidate.id === "string" ? candidate.id.trim() : "";
-  if (
-    !id ||
-    BUILTIN_ENVIRONMENT_TOOLS.some((tool) => tool.key === id) ||
-    !Array.isArray(candidate.versionArgs) ||
-    candidate.versionArgs.some((argument) => typeof argument !== "string")
-  ) {
+  const command = normalizeEnvironmentCommand(candidate);
+  if (!id || BUILTIN_ENVIRONMENT_TOOLS.some((tool) => tool.key === id) || !command) {
     return null;
   }
   const validation = validateCustomEnvironmentToolInput({
     name: typeof candidate.name === "string" ? candidate.name : "",
-    command: typeof candidate.command === "string" ? candidate.command : "",
-    versionArgs: candidate.versionArgs,
+    command,
   });
   if (!validation.value || Object.keys(validation.errors).length > 0) return null;
   return {
@@ -152,21 +155,10 @@ export function normalizeBuiltinEnvironmentToolOverride(value: unknown): Builtin
   if (!value || typeof value !== "object") return null;
   const candidate = value as Partial<BuiltinEnvironmentToolOverride>;
   const definition = BUILTIN_ENVIRONMENT_TOOLS.find((tool) => tool.key === candidate.key);
-  if (
-    !definition ||
-    !Array.isArray(candidate.versionArgs) ||
-    candidate.versionArgs.some((item) => typeof item !== "string")
-  ) {
-    return null;
-  }
-  const validation = validateCustomEnvironmentToolInput({
-    name: definition.name,
-    command: typeof candidate.command === "string" ? candidate.command : "",
-    versionArgs: candidate.versionArgs,
-  });
-  return validation.value
-    ? { key: definition.key, command: validation.value.command, versionArgs: validation.value.versionArgs }
-    : null;
+  const command = normalizeEnvironmentCommand(candidate);
+  if (!definition || !command) return null;
+  const validation = validateCustomEnvironmentToolInput({ name: definition.name, command });
+  return validation.value ? { key: definition.key, command: validation.value.command } : null;
 }
 
 export function environmentToolRequest(
@@ -180,7 +172,7 @@ export function environmentToolRequest(
   const override = normalizeBuiltinEnvironmentToolOverride(overrideCandidate);
   if (builtin && overrideCandidate && !override) return null;
   if (builtin && override) {
-    return { kind: "builtin-override", key: builtin.key, command: override.command, versionArgs: override.versionArgs };
+    return { kind: "builtin-override", key: builtin.key, command: override.command };
   }
   if (builtin) return { kind: "builtin", key: builtin.key };
   const custom = customTools.find((tool) => tool.id === key && tool.enabled);
@@ -190,7 +182,6 @@ export function environmentToolRequest(
         id: custom.id,
         name: custom.name,
         command: custom.command,
-        versionArgs: custom.versionArgs,
       }
     : null;
 }
