@@ -35,6 +35,7 @@ const {
   layoutKey: "scripts-main",
   orientation: "vertical",
   defaultFirstRatio: 0.34,
+  defaultFirstSize: 164,
   minFirstSize: 88,
   minSecondSize: 192,
 });
@@ -119,7 +120,7 @@ const clearScriptDrag = () => {
             @drop="handleScriptDrop($event, script.id)"
             :class="
               cn(
-                'grid grid-cols-[auto_minmax(8rem,1.1fr)_auto_minmax(0,2fr)_minmax(6rem,0.8fr)_auto] gap-3 border-b border-border-subtle px-3 py-2 last:border-b-0 items-center transition-colors hover:bg-surface-container-low',
+                'grid h-[42px] grid-cols-[auto_minmax(8rem,1.1fr)_auto_minmax(0,2fr)_minmax(6rem,0.8fr)_auto] gap-3 border-b border-border-subtle px-3 py-2 last:border-b-0 items-center transition-colors hover:bg-surface-container-low',
                 draggedScriptId === script.id && 'opacity-55',
                 dragOverScriptId === script.id && 'bg-primary/10 ring-1 ring-inset ring-primary/35',
               )

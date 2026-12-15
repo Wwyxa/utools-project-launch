@@ -25,9 +25,9 @@ import {
   MonitorCog,
   PackageOpen,
   Check,
-  CheckSquare,
   GripVertical,
   MoreHorizontal,
+  Bell,
   List,
 } from "lucide-vue-next";
 import type { TodoItem } from "../../types";
@@ -51,7 +51,7 @@ let moreMenuOpenTimer: number | null = null;
 let moreMenuCloseTimer: number | null = null;
 let moreMenuOpenedByHover = false;
 const automationOverviewOpen = ref(false);
-const todoOverviewOpen = ref(false);
+const notificationCenterOpen = ref(false);
 const todoComposerOpen = ref(false);
 const newTodoText = ref("");
 const newTodoProjectId = ref("");
@@ -187,15 +187,6 @@ const dashboardMoreMenuItems = computed<UiContextMenuItem[]>(() => {
       onSelect: () => store.openCreateProjectForm(),
     },
     { type: "separator" },
-    {
-      type: "item",
-      key: "todo-overview",
-      label: t.value.dashboard.todoOverview,
-      icon: CheckSquare,
-      iconSize: 16,
-      trailing: { text: String(openTodoCount.value) },
-      onSelect: () => toggleTodoOverview(),
-    },
     {
       type: "item",
       key: "automation-overview",
@@ -508,6 +499,15 @@ const missedAutomationTasks = computed(() =>
         new Date(left.latestHistory?.endedAt || left.latestHistory?.plannedAt || 0).getTime(),
     ),
 );
+const failedAutomationTasks = computed(() =>
+  automationTasks.value
+    .filter((item) => !item.runningEntry && item.latestHistory?.status === "failed")
+    .sort(
+      (left, right) =>
+        new Date(right.latestHistory?.endedAt || right.latestHistory?.plannedAt || 0).getTime() -
+        new Date(left.latestHistory?.endedAt || left.latestHistory?.plannedAt || 0).getTime(),
+    ),
+);
 const automationProjectGroups = computed(() =>
   store.visibleProjects
     .map((project) => ({
@@ -541,6 +541,9 @@ const todoProjectGroups = computed<ProjectTodoGroup[]>(() =>
     .filter((group) => group.todos.length > 0),
 );
 const openTodoCount = computed(() => todoProjectGroups.value.reduce((total, group) => total + group.todos.length, 0));
+const notificationCount = computed(
+  () => openTodoCount.value + missedAutomationTasks.value.length + failedAutomationTasks.value.length,
+);
 const todoProjectOptions = computed(() =>
   store.visibleProjects.map((project) => ({ value: project.id, label: project.name })),
 );
@@ -555,7 +558,7 @@ watch(
   { immediate: true },
 );
 
-watch(todoOverviewOpen, (open) => {
+watch(notificationCenterOpen, (open) => {
   if (!open) {
     closeTodoComposer();
   }
@@ -618,9 +621,9 @@ const runAutomationWithButtonFeedback = async (projectId: string, taskId: string
   }
 };
 
-const toggleTodoOverview = () => {
-  todoOverviewOpen.value = !todoOverviewOpen.value;
-  if (todoOverviewOpen.value) {
+const toggleNotificationCenter = () => {
+  notificationCenterOpen.value = !notificationCenterOpen.value;
+  if (notificationCenterOpen.value) {
     automationOverviewOpen.value = false;
     automationOverviewFeedback.value = "";
   }
@@ -629,12 +632,12 @@ const toggleTodoOverview = () => {
 const toggleAutomationOverview = () => {
   automationOverviewOpen.value = !automationOverviewOpen.value;
   if (automationOverviewOpen.value) {
-    todoOverviewOpen.value = false;
+    notificationCenterOpen.value = false;
   }
 };
 
 const openProjectMemo = (projectId: string) => {
-  todoOverviewOpen.value = false;
+  notificationCenterOpen.value = false;
   store.openProjectMemo(projectId);
 };
 
@@ -671,6 +674,7 @@ const addTodo = () => {
 };
 
 const openProjectAutomation = (projectId: string) => {
+  notificationCenterOpen.value = false;
   automationOverviewOpen.value = false;
   automationOverviewFeedback.value = "";
   store.openProjectAutomation(projectId);
@@ -829,6 +833,25 @@ const handleProjectDragEnd = () => {
           <div class="dashboard-action-row flex h-8 w-max items-center justify-end gap-2">
             <button
               type="button"
+              @click="toggleNotificationCenter"
+              class="toolbar-icon-button relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+              :class="notificationCenterOpen && '!border-primary !bg-primary !text-on-primary hover:!bg-primary/90'"
+              :title="t.dashboard.notifications"
+              :aria-label="notificationCount > 0 ? `${t.dashboard.notifications}: ${notificationCount}` : t.dashboard.notifications"
+              :aria-expanded="notificationCenterOpen"
+              aria-haspopup="dialog"
+            >
+              <Bell :size="18" />
+              <span
+                v-if="notificationCount > 0"
+                class="pointer-events-none absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-status-warning px-1 text-[9px] font-bold leading-4 text-surface shadow-sm tabular-nums"
+                aria-hidden="true"
+              >
+                {{ notificationCount > 99 ? "99+" : notificationCount }}
+              </span>
+            </button>
+            <button
+              type="button"
               @click="openAllProjects"
               class="toolbar-icon-button flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
               :title="t.dashboard.allProjects"
@@ -900,21 +923,22 @@ const handleProjectDragEnd = () => {
     </p>
 
     <BaseModal
-      :open="todoOverviewOpen"
+      :open="notificationCenterOpen"
       :width="672"
-      :aria-label="t.dashboard.todoOverview"
+      :aria-label="t.dashboard.notifications"
       body-class="p-3"
       :show-close="false"
-      @close="todoOverviewOpen = false"
+      @close="notificationCenterOpen = false"
     >
       <template #header>
         <div v-if="!todoComposerOpen" class="min-w-0 flex-1">
-          <h2 class="text-sm font-bold text-on-surface">{{ t.dashboard.todoOverview }}</h2>
+          <h2 class="text-sm font-bold text-on-surface">{{ t.dashboard.notifications }}</h2>
           <p class="mt-0.5 text-xs text-on-surface-variant">
             {{
-              t.dashboard.todoSummary
-                .replace("{count}", String(openTodoCount))
-                .replace("{projects}", String(todoProjectGroups.length))
+              t.dashboard.notificationSummary
+                .replace("{todos}", String(openTodoCount))
+                .replace("{missed}", String(missedAutomationTasks.length))
+                .replace("{failed}", String(failedAutomationTasks.length))
             }}
           </p>
         </div>
@@ -966,16 +990,123 @@ const handleProjectDragEnd = () => {
             class="ui-btn ui-btn--secondary ui-btn--icon ui-btn--sm"
             :title="todoComposerOpen ? t.common.cancel : t.common.close"
             :aria-label="todoComposerOpen ? t.common.cancel : t.common.close"
-            @click="todoComposerOpen ? closeTodoComposer() : (todoOverviewOpen = false)"
+            @click="todoComposerOpen ? closeTodoComposer() : (notificationCenterOpen = false)"
           >
             <X :size="16" />
           </button>
         </div>
       </template>
-      <div v-if="todoProjectGroups.length === 0" class="ui-empty">
-        {{ t.dashboard.todoEmpty }}
+      <div v-if="notificationCount === 0" class="ui-empty">
+        {{ t.dashboard.notificationEmpty }}
       </div>
-      <div v-else class="space-y-2">
+      <div v-else class="space-y-3">
+        <p
+          v-if="automationOverviewFeedback"
+          class="rounded-md border border-status-info/30 bg-status-info/10 px-3 py-2 text-xs font-semibold text-status-info"
+          role="status"
+          aria-live="polite"
+        >
+          {{ automationOverviewFeedback }}
+        </p>
+        <section v-if="missedAutomationTasks.length > 0" class="border-b border-status-warning/30 pb-3">
+          <div class="mb-1 flex items-center justify-between gap-2">
+            <div class="text-xs font-bold text-status-warning">{{ t.dashboard.missedTasks }}</div>
+            <span class="ui-status-pill border-status-warning/30 bg-status-warning/10 text-status-warning">
+              {{ missedAutomationTasks.length }}
+            </span>
+          </div>
+          <div
+            v-for="item in missedAutomationTasks"
+            :key="`${item.project.id}-${item.task.id}-missed`"
+            class="flex cursor-pointer items-center justify-between gap-2 py-2 text-xs transition-colors hover:bg-surface-container-low"
+            role="button"
+            tabindex="0"
+            @click="openProjectAutomation(item.project.id)"
+            @keydown.enter.self="openProjectAutomation(item.project.id)"
+            @keydown.space.self.prevent="openProjectAutomation(item.project.id)"
+          >
+            <div class="min-w-0 flex-1 text-left">
+              <span class="block truncate font-bold text-on-surface">{{ item.task.name }}</span>
+              <span class="block truncate text-on-surface-variant">
+                {{ item.project.name }} · {{ formatAutomationDateTime(item.latestHistory?.plannedAt) }}
+              </span>
+            </div>
+            <div class="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                class="ui-btn ui-btn--primary-ghost ui-btn--icon ui-btn--sm"
+                :disabled="!canRunAutomationTaskNow(item.project.id, item.task.id)"
+                :aria-busy="isAutomationRunPending(item.project.id, item.task.id)"
+                :title="isAutomationRunPending(item.project.id, item.task.id) ? t.common.running : t.automation.runNow"
+                :aria-label="isAutomationRunPending(item.project.id, item.task.id) ? t.common.running : t.automation.runNow"
+                @click.stop="runAutomationTaskNow(item.project.id, item.task.id)"
+              >
+                <RefreshCw
+                  v-if="isAutomationRunPending(item.project.id, item.task.id)"
+                  :size="13"
+                  class="animate-spin"
+                  aria-hidden="true"
+                />
+                <Play v-else :size="13" aria-hidden="true" />
+              </button>
+              <button
+                v-if="store.projectLaunchServicePreferences.enabled"
+                type="button"
+                class="ui-btn ui-btn--warning-ghost ui-btn--icon ui-btn--sm"
+                :disabled="isAutomationRunPending(item.project.id, item.task.id)"
+                :title="t.automation.ignoreMissed"
+                :aria-label="t.automation.ignoreMissed"
+                @click.stop="ignoreMissedAutomationTask(item.project.id, item.task.id, item.latestHistory!.id)"
+              >
+                <X :size="13" />
+              </button>
+              <span v-else class="max-w-40 text-xs text-on-surface-variant">{{ t.automation.ignoreUnavailable }}</span>
+            </div>
+          </div>
+        </section>
+        <section v-if="failedAutomationTasks.length > 0" class="border-b border-status-error/30 pb-3">
+          <div class="mb-1 flex items-center justify-between gap-2">
+            <div class="text-xs font-bold text-status-error">{{ t.dashboard.failedTasks }}</div>
+            <span class="ui-status-pill border-status-error/30 bg-status-error/10 text-status-error">
+              {{ failedAutomationTasks.length }}
+            </span>
+          </div>
+          <div
+            v-for="item in failedAutomationTasks"
+            :key="`${item.project.id}-${item.task.id}-failed`"
+            class="flex cursor-pointer items-center justify-between gap-2 py-2 text-xs transition-colors hover:bg-surface-container-low"
+            role="button"
+            tabindex="0"
+            @click="openProjectAutomation(item.project.id)"
+            @keydown.enter.self="openProjectAutomation(item.project.id)"
+            @keydown.space.self.prevent="openProjectAutomation(item.project.id)"
+          >
+            <div class="min-w-0 flex-1 text-left">
+              <span class="block truncate font-bold text-on-surface">{{ item.task.name }}</span>
+              <span class="block truncate text-on-surface-variant">
+                {{ item.project.name }} · {{ formatAutomationDateTime(item.latestHistory?.plannedAt) }}
+              </span>
+            </div>
+            <button
+              type="button"
+              class="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm"
+              :disabled="!canRunAutomationTaskNow(item.project.id, item.task.id)"
+              :aria-busy="isAutomationRunPending(item.project.id, item.task.id)"
+              :title="isAutomationRunPending(item.project.id, item.task.id) ? t.common.running : t.automation.runNow"
+              :aria-label="isAutomationRunPending(item.project.id, item.task.id) ? t.common.running : t.automation.runNow"
+              @click.stop="runAutomationTaskNow(item.project.id, item.task.id)"
+            >
+              <RefreshCw v-if="isAutomationRunPending(item.project.id, item.task.id)" :size="13" class="animate-spin" />
+              <Play v-else :size="13" />
+            </button>
+          </div>
+        </section>
+        <section v-if="todoProjectGroups.length > 0" class="pb-1">
+          <div class="mb-1 flex items-center justify-between gap-2 px-1.5">
+            <div class="text-xs font-bold text-on-surface-variant">{{ t.memo.taskList }}</div>
+            <span class="ui-status-pill border-border-subtle bg-surface text-on-surface-variant">{{ openTodoCount }}</span>
+          </div>
+          <div class="space-y-2">
                 <div
                   v-for="group in todoProjectGroups"
                   :key="group.project.id"
@@ -1023,6 +1154,8 @@ const handleProjectDragEnd = () => {
                     </div>
                   </div>
                 </div>
+          </div>
+        </section>
       </div>
     </BaseModal>
 
@@ -1066,71 +1199,6 @@ const handleProjectDragEnd = () => {
               >
                 {{ automationOverviewFeedback }}
               </p>
-              <div v-if="missedAutomationTasks.length > 0" class="border-b border-status-warning/30 pb-3 pt-3">
-                <div class="mb-1 flex items-center justify-between gap-2">
-                  <div class="text-xs font-bold text-status-warning">{{ t.automation.missedTasks }}</div>
-                  <span
-                    class="ui-status-pill border-status-warning/30 bg-status-warning/10 text-status-warning"
-                  >
-                    {{ missedAutomationTasks.length }}
-                  </span>
-                </div>
-                <div
-                  v-for="item in missedAutomationTasks"
-                  :key="`${item.project.id}-${item.task.id}-missed`"
-                  class="flex cursor-pointer items-center justify-between gap-2 py-2 text-xs transition-colors hover:bg-surface-container-low"
-                  role="button"
-                  tabindex="0"
-                  @click="openProjectAutomation(item.project.id)"
-                  @keydown.enter.self="openProjectAutomation(item.project.id)"
-                  @keydown.space.self.prevent="openProjectAutomation(item.project.id)"
-                >
-                  <div class="min-w-0 flex-1 text-left">
-                    <span class="block truncate font-bold text-on-surface">{{ item.task.name }}</span>
-                    <span class="block truncate text-on-surface-variant">
-                      {{ item.project.name }} · {{ formatAutomationDateTime(item.latestHistory?.plannedAt) }}
-                    </span>
-                  </div>
-                  <div class="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      class="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm"
-                      :disabled="!canRunAutomationTaskNow(item.project.id, item.task.id)"
-                      :aria-busy="isAutomationRunPending(item.project.id, item.task.id)"
-                      :title="
-                        isAutomationRunPending(item.project.id, item.task.id) ? t.common.running : t.automation.runNow
-                      "
-                      :aria-label="
-                        isAutomationRunPending(item.project.id, item.task.id) ? t.common.running : t.automation.runNow
-                      "
-                      @click.stop="runAutomationTaskNow(item.project.id, item.task.id)"
-                    >
-                      <RefreshCw
-                        v-if="isAutomationRunPending(item.project.id, item.task.id)"
-                        :size="13"
-                        class="animate-spin"
-                        aria-hidden="true"
-                      />
-                      <Play v-else :size="13" />
-                    </button>
-                    <button
-                      v-if="store.projectLaunchServicePreferences.enabled"
-                      type="button"
-                      class="ui-btn ui-btn--warning-ghost ui-btn--icon ui-btn--sm"
-                      :disabled="isAutomationRunPending(item.project.id, item.task.id)"
-                      :aria-busy="isAutomationRunPending(item.project.id, item.task.id)"
-                      :title="t.automation.ignoreMissed"
-                      :aria-label="t.automation.ignoreMissed"
-                      @click.stop="ignoreMissedAutomationTask(item.project.id, item.task.id, item.latestHistory!.id)"
-                    >
-                      <X :size="13" />
-                    </button>
-                    <span v-else class="max-w-40 text-xs text-on-surface-variant">
-                      {{ t.automation.ignoreUnavailable }}
-                    </span>
-                  </div>
-                </div>
-              </div>
               <section class="border-b border-border-subtle py-3">
                 <div class="min-w-0">
                   <div class="mb-2 flex items-center justify-between gap-2">

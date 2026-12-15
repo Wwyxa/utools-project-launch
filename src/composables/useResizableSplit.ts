@@ -10,6 +10,7 @@ interface ResizableSplitOptions {
   layoutKey: string;
   orientation: SplitOrientation;
   defaultFirstRatio: number;
+  defaultFirstSize?: number;
   minFirstSize: number;
   minSecondSize: number;
   separatorSize?: number;
@@ -22,6 +23,7 @@ export const useResizableSplit = ({
   layoutKey,
   orientation,
   defaultFirstRatio,
+  defaultFirstSize,
   minFirstSize,
   minSecondSize,
   separatorSize = 8,
@@ -75,7 +77,7 @@ export const useResizableSplit = ({
     availableSize.value = containerSize;
     if (containerSize <= 0) return;
 
-    const defaultSize = (containerSize - effectiveSeparatorSize.value) * defaultFirstRatio;
+    const defaultSize = defaultFirstSize ?? (containerSize - effectiveSeparatorSize.value) * defaultFirstRatio;
     firstSize.value = clampFirstSize(preferredFirstSize ?? defaultSize);
   };
 

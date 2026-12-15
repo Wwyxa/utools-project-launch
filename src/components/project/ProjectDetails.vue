@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import {
+  Check,
   CheckSquare,
   Folder,
   FolderOpen,
   GitBranch,
   GitCommitHorizontal,
-  GripHorizontal,
+  GripVertical,
   Link2,
   Star,
   Copy,
@@ -17,6 +18,7 @@ import {
   Network,
   TerminalSquare,
   Trash2,
+  ArrowUpDown,
   CalendarDays,
 } from "lucide-vue-next";
 import {
@@ -42,8 +44,6 @@ import AutomationTab from "./AutomationTab.vue";
 import ExternalApplicationLaunchButton from "./ExternalApplicationLaunchButton.vue";
 
 type TabId = ProjectDetailsTabId;
-const tabLongPressDelayMs = 350;
-const tabPressMoveTolerance = 8;
 const gitToggleIdleDelayMs = 3_000;
 const gitInitialRefreshCacheMaxAgeMs = 15_000;
 const gitInitialCommitLimit = 20;
@@ -64,6 +64,7 @@ type GitTabExpose = {
 };
 const activeTab = ref<TabId>(store.uiPreferences.projectDetails.defaultTab);
 const tabOrder = ref<TabId[]>([...store.uiPreferences.projectDetails.tabOrder]);
+const isSortingTabs = ref(false);
 const draggedTab = ref<TabId | null>(null);
 const fileOpenRequest = ref("");
 const detailsRootRef = ref<HTMLElement | null>(null);
@@ -83,11 +84,7 @@ const showTabOrderHint = computed(
 const showDefaultTabHint = computed(
   () => store.uiPreferences.coachMarks.projectDetailsTabDefault < PROJECT_DETAILS_TAB_DEFAULT_COACH_MARK_VERSION,
 );
-let tabLongPressTimer: number | null = null;
 let activeTabPointerId: number | null = null;
-let pressedTab: TabId | null = null;
-let tabPressStartX = 0;
-let tabPressStartY = 0;
 let tabOrderChanged = false;
 let suppressNextTabClick = false;
 let suppressTabClickTimer: number | null = null;
@@ -232,13 +229,6 @@ const toggleGitTopInfo = () => {
   gitTabRef.value?.toggleTopInfo();
 };
 
-const clearTabLongPressTimer = () => {
-  if (tabLongPressTimer !== null) {
-    window.clearTimeout(tabLongPressTimer);
-    tabLongPressTimer = null;
-  }
-};
-
 const restoreTabDragDocumentState = () => {
   document.body.style.userSelect = previousBodyUserSelect;
 };
@@ -256,10 +246,8 @@ const stopTabPointerInteraction = (event?: Event) => {
   }
 
   const didDrag = draggedTab.value !== null;
-  clearTabLongPressTimer();
   removeTabPointerListeners();
   activeTabPointerId = null;
-  pressedTab = null;
   draggedTab.value = null;
 
   if (didDrag) {
@@ -278,14 +266,7 @@ const stopTabPointerInteraction = (event?: Event) => {
 };
 
 function handleTabPointerMove(event: PointerEvent) {
-  if (activeTabPointerId !== event.pointerId) return;
-
-  if (!draggedTab.value) {
-    if (Math.hypot(event.clientX - tabPressStartX, event.clientY - tabPressStartY) > tabPressMoveTolerance) {
-      clearTabLongPressTimer();
-    }
-    return;
-  }
+  if (!isSortingTabs.value || !draggedTab.value || activeTabPointerId !== event.pointerId) return;
 
   event.preventDefault();
   const currentIndex = tabOrder.value.indexOf(draggedTab.value);
@@ -305,24 +286,31 @@ function handleTabPointerMove(event: PointerEvent) {
 }
 
 const handleTabPointerDown = (event: PointerEvent, tabId: TabId) => {
-  if (!event.isPrimary || event.button !== 0 || activeTabPointerId !== null) return;
+  if (!isSortingTabs.value || !event.isPrimary || event.button !== 0 || activeTabPointerId !== null) return;
 
   activeTabPointerId = event.pointerId;
-  pressedTab = tabId;
-  tabPressStartX = event.clientX;
-  tabPressStartY = event.clientY;
+  draggedTab.value = tabId;
   tabOrderChanged = false;
+  previousBodyUserSelect = document.body.style.userSelect;
+  document.body.style.userSelect = "none";
   window.addEventListener("pointermove", handleTabPointerMove);
   window.addEventListener("pointerup", stopTabPointerInteraction);
   window.addEventListener("pointercancel", stopTabPointerInteraction);
   window.addEventListener("blur", stopTabPointerInteraction);
-  tabLongPressTimer = window.setTimeout(() => {
-    if (activeTabPointerId !== event.pointerId || pressedTab !== tabId) return;
-    draggedTab.value = tabId;
-    store.acknowledgeProjectDetailsTabReorderHint(PROJECT_DETAILS_TAB_REORDER_COACH_MARK_VERSION);
-    previousBodyUserSelect = document.body.style.userSelect;
-    document.body.style.userSelect = "none";
-  }, tabLongPressDelayMs);
+  store.acknowledgeProjectDetailsTabReorderHint(PROJECT_DETAILS_TAB_REORDER_COACH_MARK_VERSION);
+};
+
+const toggleTabSorting = () => {
+  if (isSortingTabs.value) {
+    isSortingTabs.value = false;
+    if (tabOrderChanged) {
+      store.setProjectDetailsTabOrder(tabOrder.value);
+      tabOrderChanged = false;
+    }
+    stopTabPointerInteraction();
+    return;
+  }
+  isSortingTabs.value = true;
 };
 
 const handleTabClick = (tabId: TabId) => {
@@ -394,6 +382,12 @@ const handleDetailKeydown = (event: KeyboardEvent) => {
     return;
   }
 
+  if (event.key === "Escape" && isSortingTabs.value) {
+    event.preventDefault();
+    toggleTabSorting();
+    return;
+  }
+
   let direction = 0;
   if (event.key === "ArrowLeft" || (event.key === "Tab" && event.shiftKey)) {
     direction = -1;
@@ -405,8 +399,16 @@ const handleDetailKeydown = (event: KeyboardEvent) => {
 
   const currentIndex = tabs.value.findIndex((tab) => tab.id === activeTab.value);
   const nextIndex = (currentIndex + direction + tabs.value.length) % tabs.value.length;
+  if (isSortingTabs.value) {
+    const nextOrder = [...tabOrder.value];
+    const [movedTab] = nextOrder.splice(currentIndex, 1);
+    nextOrder.splice(nextIndex, 0, movedTab);
+    tabOrder.value = nextOrder;
+    tabOrderChanged = true;
+  } else {
+    activeTab.value = tabs.value[nextIndex].id;
+  }
   event.preventDefault();
-  activeTab.value = tabs.value[nextIndex].id;
   focusActiveTab();
 };
 
@@ -478,7 +480,6 @@ const refreshGitForTabActivation = () => {
 
 onMounted(() => {
   scheduleInitialGitRefresh();
-  focusActiveTab();
   stopRelatedProjectsEscapeListener = addAppEscapeRequestListener(handleRelatedProjectsEscape);
   window.addEventListener("keydown", handleDetailKeydown);
   if (typeof ResizeObserver !== "undefined") {
@@ -515,7 +516,6 @@ watch(
     initialGitTabActivationDedupUntil = 0;
     relatedProjectsOpen.value = false;
     scheduleInitialGitRefresh();
-    focusActiveTab();
   },
 );
 
@@ -724,8 +724,10 @@ watch(
             @contextmenu.prevent="handleTabContextMenu(tab.id)"
             :class="
               cn(
-                'relative touch-none select-none whitespace-nowrap pb-1.5 text-sm font-bold outline-none transition-all cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                'relative touch-none select-none whitespace-nowrap pb-1.5 text-sm font-bold outline-none transition-all cursor-default focus-visible:outline-none',
                 activeTab === tab.id ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface',
+                isSortingTabs &&
+                  'cursor-grab rounded-md border border-dashed border-primary/30 text-primary hover:bg-primary/5 active:cursor-grabbing',
                 draggedTab === tab.id && 'z-10 scale-[1.03] text-primary opacity-70',
                 isDefaultTab(tab.id) && 'pr-2.5',
               )
@@ -772,6 +774,18 @@ watch(
           />
         </button>
       </div>
+      <button
+        type="button"
+        class="mb-1.5 ml-2 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border-subtle p-0 text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:ml-3"
+        :class="isSortingTabs && 'border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary'"
+        :title="isSortingTabs ? t.projectDetails.sortTabsHint : t.projectDetails.sortTabs"
+        :aria-label="isSortingTabs ? t.projectDetails.finishSortingTabs : t.projectDetails.sortTabs"
+        :aria-pressed="isSortingTabs"
+        @click="toggleTabSorting"
+      >
+        <ArrowUpDown v-if="!isSortingTabs" :size="14" aria-hidden="true" />
+        <Check v-else :size="15" aria-hidden="true" />
+      </button>
       <span
         v-if="showTabOrderHint || showDefaultTabHint"
         role="note"
@@ -785,7 +799,7 @@ watch(
         "
         class="pointer-events-none ml-2 inline-flex shrink-0 items-center gap-1 pb-1.5 text-[11px] font-medium text-on-surface-variant opacity-50 sm:ml-3"
       >
-        <GripHorizontal v-if="showTabOrderHint" :size="12" :stroke-width="1.5" aria-hidden="true" />
+        <GripVertical v-if="showTabOrderHint" :size="12" :stroke-width="1.5" aria-hidden="true" />
         <Star v-if="showDefaultTabHint" :size="11" :stroke-width="1.5" aria-hidden="true" />
         <span class="hidden whitespace-nowrap sm:inline">
           <span v-if="showTabOrderHint">{{ t.projectDetails.reorderTabsHint }}</span>
