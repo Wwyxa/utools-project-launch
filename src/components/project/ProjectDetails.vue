@@ -121,6 +121,9 @@ const statusLabel = computed(() => {
 const isUnavailable = computed(() => props.project.pathExists === false);
 const quickLink = computed(() => props.project.quickLink?.trim() || "");
 const gitSnapshot = computed(() => store.gitSnapshotForRepository(props.project.id));
+const gitChangeCount = computed(
+  () => gitSnapshot.value?.files.length ?? store.stagedFiles[props.project.id]?.length ?? 0,
+);
 const hasGitSnapshot = computed(() => Boolean(gitSnapshot.value?.repositoryPath));
 const latestCommit = computed(() => gitSnapshot.value?.commits?.[0]);
 const projectTodos = computed(() => store.todos[props.project.id] || props.project.todos || []);
@@ -735,6 +738,13 @@ watch(
             :title="isDefaultTab(tab.id) ? t.projectDetails.defaultTab : t.projectDetails.setDefaultTabHint"
           >
             {{ tab.label }}
+            <span
+              v-if="tab.id === 'git' && gitChangeCount > 0"
+              class="ml-1 inline-flex h-3.5 min-w-3.5 -translate-y-px items-center justify-center rounded-full bg-primary/10 px-0.5 text-[9px] font-bold leading-none text-primary tabular-nums"
+              :aria-label="`${gitChangeCount} 个文件变更`"
+            >
+              {{ gitChangeCount }}
+            </span>
             <Star
               v-if="isDefaultTab(tab.id)"
               :size="8"
