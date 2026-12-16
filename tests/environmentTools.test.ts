@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { createPreloadLoader } from "../scripts/helpers/load-preload.mjs";
 import {
   environmentToolRequest,
+  extractEnvironmentVersion,
   formatEnvironmentArguments,
   normalizeBuiltinEnvironmentToolOverride,
   normalizeCustomEnvironmentTool,
@@ -31,6 +32,24 @@ describe("environment tools", () => {
     expect(validateCustomEnvironmentToolInput({ name: "Bad", command: '"unfinished' }).errors).toEqual({
       command: "unsafe",
     });
+  });
+
+  it("extracts Scoop's Version field before installed versions and ANSI colors", () => {
+    const output = `🦄 scoop info winc
+Name : winc
+Description : Editor with tag: 9.9.9 support
+Version : 0.3.601
+Installed : 0.2.145
+           0.2.441`;
+
+    expect(extractEnvironmentVersion(output)).toBe("0.3.601");
+    const coloredOutput = output.replace("0.3.601", "\u001B[32m0.3.\u001B[0m601\u001B[0m");
+    expect(extractEnvironmentVersion(coloredOutput)).toBe("0.3.601");
+  });
+
+  it("extracts prerelease suffixes and quoted Version fields", () => {
+    expect(extractEnvironmentVersion("ruby 3.2.2p53 (2023-03-30 revision abc)")).toBe("3.2.2p53");
+    expect(extractEnvironmentVersion('Name: demo\nVersion: "1.2.3rc1"\n')).toBe("1.2.3rc1");
   });
 
   it("normalizes complete commands and migrates legacy split commands", () => {

@@ -20,11 +20,16 @@ export const BUILTIN_ENVIRONMENT_TOOLS: EnvironmentToolDefinition[] = [
 ];
 
 const shellOperatorPattern = /[|&;<>`\r\n\u0000-\u001f\u007f]|\$\(|\$\{/;
+const ansiEscapePattern = /\u001B\[[0-?]*[ -/]*[@-~]/g;
 const environmentVersionTokenSource =
-  "(?:v|go)?\\d+(?:\\.(?:\\d+|[A-Za-z][A-Za-z0-9_-]*))+(?:[-+][A-Za-z0-9][A-Za-z0-9._-]*)?";
-const environmentVersionTagPattern = new RegExp(`\\btag\\s*:\\s*(${environmentVersionTokenSource})`, "i");
+  "(?:v|go)?\\d+(?:\\.(?:\\d+|[A-Za-z][A-Za-z0-9_-]*))+(?:[-+][A-Za-z0-9][A-Za-z0-9._-]*|[A-Za-z][A-Za-z0-9_-]*)?";
+const environmentVersionFieldPattern = new RegExp(
+  `^[ \\t]*version[ \\t]*:[ \\t]*["']?(${environmentVersionTokenSource})`,
+  "im",
+);
+const environmentVersionTagPattern = new RegExp(`\\btag\\s*:\\s*["']?(${environmentVersionTokenSource})`, "i");
 const environmentVersionLabelPattern = new RegExp(
-  `\\b(?:version|ver|release)\\b\\s*(?:[:=]\\s*)?(${environmentVersionTokenSource})`,
+  `\\b(?:version|ver|release)\\b\\s*(?:[:=]\\s*)?["']?(${environmentVersionTokenSource})`,
   "i",
 );
 
@@ -113,8 +118,11 @@ export function formatEnvironmentArguments(argumentsList: string[]): string {
 }
 
 export function extractEnvironmentVersion(value: string): string {
-  const output = value.trim();
+  const output = value.replace(ansiEscapePattern, "").trim();
   if (!output) return "";
+
+  const fieldVersion = environmentVersionFieldPattern.exec(output)?.[1];
+  if (fieldVersion) return fieldVersion;
 
   const taggedVersion = environmentVersionTagPattern.exec(output)?.[1];
   if (taggedVersion) return taggedVersion;
