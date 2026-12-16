@@ -20,6 +20,7 @@ import {
   Trash2,
   ArrowUpDown,
   CalendarDays,
+  ArrowUpRight,
 } from "lucide-vue-next";
 import {
   PROJECT_DETAILS_TAB_DEFAULT_COACH_MARK_VERSION,
@@ -76,7 +77,11 @@ const gitTabRef = ref<GitTabExpose | null>(null);
 const isGitTopInfoCollapsed = computed(() => gitTabRef.value?.isTopInfoCollapsed ?? false);
 const isGitToggleIdle = ref(false);
 const isManualRefreshRunning = ref(false);
-const relatedProjectsOpen = ref(false);
+const relatedProjectsHovered = ref(false);
+const relatedProjectsPinned = ref(false);
+const relatedProjectsOpen = computed(() => relatedProjectsHovered.value || relatedProjectsPinned.value);
+const relatedProjectsTriggerRef = ref<HTMLButtonElement | null>(null);
+const relatedProjectsMenuRef = ref<HTMLElement | null>(null);
 const relatedProjects = computed(() => store.relatedProjectsFor(props.project.id));
 const showTabOrderHint = computed(
   () => store.uiPreferences.coachMarks.projectDetailsTabReorder < PROJECT_DETAILS_TAB_REORDER_COACH_MARK_VERSION,
@@ -93,6 +98,7 @@ let gitToggleIdleTimer: number | null = null;
 let initialGitRefreshProjectId: string | null = null;
 let skipInitialGitTabActivation = false;
 let initialGitTabActivationDedupUntil = 0;
+let relatedProjectsCloseTimer: number | null = null;
 let stopRelatedProjectsEscapeListener: (() => void) | null = null;
 
 const tabLabels = computed<Record<TabId, string>>(() => ({
@@ -188,23 +194,101 @@ const handleRefresh = async () => {
 const handleDelete = () => {
   store.requestDeleteProject(props.project.id);
 };
-const handleRelatedProjectSelect = (projectId: string) => {
-  relatedProjectsOpen.value = false;
-  store.setSelectedProject(projectId);
-};
-const handleRelatedProjectsEscape = (event: AppEscapeRequestEvent) => {
-  if (!relatedProjectsOpen.value) {
-    return;
+const clearRelatedProjectsCloseTimer = () => {
+  if (relatedProjectsCloseTimer !== null) {
+    window.clearTimeout(relatedProjectsCloseTimer);
+    relatedProjectsCloseTimer = null;
   }
-  relatedProjectsOpen.value = false;
-  event.detail.handle();
+};
+const closeRelatedProjects = (restoreFocus = false) => {
+  clearRelatedProjectsCloseTimer();
+  if (restoreFocus) relatedProjectsTriggerRef.value?.focus();
+  relatedProjectsHovered.value = false;
+  relatedProjectsPinned.value = false;
+};
+const scheduleRelatedProjectsClose = () => {
+  clearRelatedProjectsCloseTimer();
+  if (relatedProjectsPinned.value) return;
+  relatedProjectsCloseTimer = window.setTimeout(() => {
+    relatedProjectsHovered.value = false;
+    relatedProjectsCloseTimer = null;
+  }, 160);
+};
+const handleRelatedProjectsPointerEnter = () => {
+  clearRelatedProjectsCloseTimer();
+  relatedProjectsHovered.value = true;
+};
+const handleRelatedProjectsPointerLeave = () => {
+  relatedProjectsHovered.value = false;
+  scheduleRelatedProjectsClose();
+};
+const handleRelatedProjectsFocusIn = () => {
+  clearRelatedProjectsCloseTimer();
+  relatedProjectsHovered.value = true;
 };
 const handleRelatedProjectsFocusOut = (event: FocusEvent) => {
   const nextTarget = event.relatedTarget;
   if (nextTarget instanceof Node && (event.currentTarget as HTMLElement).contains(nextTarget)) {
     return;
   }
-  relatedProjectsOpen.value = false;
+  handleRelatedProjectsPointerLeave();
+};
+const toggleRelatedProjects = () => {
+  clearRelatedProjectsCloseTimer();
+  relatedProjectsPinned.value = relatedProjectsOpen.value ? !relatedProjectsPinned.value : true;
+  if (!relatedProjectsPinned.value) relatedProjectsHovered.value = false;
+};
+const focusRelatedProject = (index: number) => {
+  const items = relatedProjectsMenuRef.value?.querySelectorAll<HTMLButtonElement>("[role='menuitem']");
+  if (!items?.length) return;
+  const nextIndex = (index + items.length) % items.length;
+  items[nextIndex]?.focus();
+};
+const handleRelatedProjectsKeydown = (event: KeyboardEvent) => {
+  if (!relatedProjectsOpen.value && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+    event.preventDefault();
+    relatedProjectsHovered.value = true;
+    relatedProjectsPinned.value = true;
+    void nextTick(() => focusRelatedProject(event.key === "ArrowUp" ? -1 : 0));
+    return;
+  }
+  if (!relatedProjectsOpen.value) return;
+  const items = Array.from(relatedProjectsMenuRef.value?.querySelectorAll<HTMLButtonElement>("[role='menuitem']") || []);
+  const currentIndex = items.indexOf(event.target as HTMLButtonElement);
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    focusRelatedProject(currentIndex + 1);
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    focusRelatedProject(currentIndex - 1);
+  } else if (event.key === "Home" || event.key === "End") {
+    event.preventDefault();
+    focusRelatedProject(event.key === "Home" ? 0 : -1);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeRelatedProjects(true);
+  } else if (event.key === "Tab") {
+    closeRelatedProjects();
+  }
+};
+const handleRelatedProjectsPointerDown = (event: PointerEvent) => {
+  const target = event.target;
+  if (target instanceof Node && (relatedProjectsTriggerRef.value?.contains(target) || relatedProjectsMenuRef.value?.contains(target))) {
+    return;
+  }
+  closeRelatedProjects();
+};
+const handleRelatedProjectsEscape = (event: AppEscapeRequestEvent) => {
+  if (!relatedProjectsOpen.value) {
+    return;
+  }
+  closeRelatedProjects(true);
+  event.detail.handle();
+};
+const handleRelatedProjectSelect = (projectId: string) => {
+  closeRelatedProjects();
+  store.setSelectedProject(projectId);
 };
 const clearGitToggleIdleTimer = () => {
   if (gitToggleIdleTimer !== null) {
@@ -484,6 +568,7 @@ const refreshGitForTabActivation = () => {
 onMounted(() => {
   scheduleInitialGitRefresh();
   stopRelatedProjectsEscapeListener = addAppEscapeRequestListener(handleRelatedProjectsEscape);
+  window.addEventListener("pointerdown", handleRelatedProjectsPointerDown);
   window.addEventListener("keydown", handleDetailKeydown);
   if (typeof ResizeObserver !== "undefined") {
     tabIndicatorResizeObserver = new ResizeObserver(scheduleTabIndicatorMeasure);
@@ -495,6 +580,7 @@ onMounted(() => {
 onUnmounted(() => {
   stopTabPointerInteraction();
   clearGitToggleIdleTimer();
+  clearRelatedProjectsCloseTimer();
   initialGitRefreshProjectId = null;
   skipInitialGitTabActivation = false;
   initialGitTabActivationDedupUntil = 0;
@@ -507,6 +593,7 @@ onUnmounted(() => {
   if (store.selectedProjectId !== props.project.id) {
     clearGitAiAnalysisSessionsForProject(props.project.id);
   }
+  window.removeEventListener("pointerdown", handleRelatedProjectsPointerDown);
   window.removeEventListener("keydown", handleDetailKeydown);
 });
 
@@ -517,7 +604,7 @@ watch(
     if (initialGitRefreshProjectId === previousProjectId) initialGitRefreshProjectId = null;
     skipInitialGitTabActivation = false;
     initialGitTabActivationDedupUntil = 0;
-    relatedProjectsOpen.value = false;
+    closeRelatedProjects();
     scheduleInitialGitRefresh();
   },
 );
@@ -551,7 +638,7 @@ watch(
   <div
     ref="detailsRootRef"
     class="flex h-full flex-1 flex-col overflow-hidden px-3 py-2"
-    @click="relatedProjectsOpen = false"
+    @click="closeRelatedProjects()"
   >
     <div class="mb-2 flex min-w-0 items-center gap-2">
       <div class="flex min-w-0 flex-1 items-center gap-3">
@@ -575,45 +662,74 @@ watch(
           v-if="relatedProjects.length > 0"
           class="relative shrink-0 self-center"
           @click.stop
-          @mouseenter="relatedProjectsOpen = true"
-          @mouseleave="relatedProjectsOpen = false"
-          @focusin="relatedProjectsOpen = true"
+          @pointerenter="handleRelatedProjectsPointerEnter"
+          @pointerleave="handleRelatedProjectsPointerLeave"
+          @focusin="handleRelatedProjectsFocusIn"
           @focusout="handleRelatedProjectsFocusOut"
+          @keydown="handleRelatedProjectsKeydown"
         >
           <button
+            ref="relatedProjectsTriggerRef"
             type="button"
-            class="group rounded-md p-1 text-primary/80 transition-colors hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            class="ui-btn ui-btn--secondary ui-press h-7 gap-1.5 px-2 text-xs"
+            :class="relatedProjectsOpen && 'border-primary/40 bg-primary/10 text-primary'"
             :title="t.projectDetails.relatedProjects"
-            :aria-label="t.projectDetails.relatedProjects"
+            :aria-label="`${t.projectDetails.relatedProjects} (${relatedProjects.length})`"
+            aria-haspopup="menu"
             :aria-expanded="relatedProjectsOpen"
+            aria-controls="project-related-projects-menu"
+            @click="toggleRelatedProjects"
           >
-            <Network :size="17" class="transition-colors" />
+            <Network :size="14" aria-hidden="true" />
+            <span class="font-semibold tabular-nums">{{ relatedProjects.length }}</span>
+            <ChevronDown
+              :size="12"
+              class="transition-transform duration-200"
+              :class="relatedProjectsOpen && 'rotate-180'"
+              aria-hidden="true"
+            />
           </button>
-          <div v-if="relatedProjectsOpen" class="absolute left-0 top-full z-30 w-72 pt-2">
-            <div class="menu-pop overflow-hidden rounded-lg border border-border-subtle bg-surface-container-lowest shadow-popover">
-              <div
-                class="border-b border-border-subtle bg-surface-container-low px-3 py-2 text-xs font-semibold text-on-surface"
-              >
-                {{ t.projectDetails.relatedProjects }}
-              </div>
-              <div class="p-1">
-                <button
-                  v-for="relatedProject in relatedProjects"
-                  :key="relatedProject.id"
-                  type="button"
-                  class="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-surface-variant"
-                  :title="relatedProject.path"
-                  @click="handleRelatedProjectSelect(relatedProject.id)"
-                >
-                  <Folder :size="15" class="shrink-0 text-primary" />
-                  <span class="min-w-0 flex-1">
-                    <span class="block truncate text-sm font-semibold text-on-surface">{{ relatedProject.name }}</span>
-                    <span class="block truncate text-[11px] text-on-surface-variant">{{ relatedProject.path }}</span>
-                  </span>
-                </button>
+          <Transition name="scale">
+            <div
+              v-if="relatedProjectsOpen"
+              id="project-related-projects-menu"
+              ref="relatedProjectsMenuRef"
+              class="absolute left-0 top-full z-30 w-80 max-w-[calc(100vw-2rem)] origin-top-left pt-2"
+              role="menu"
+              :aria-label="t.projectDetails.relatedProjects"
+            >
+              <div class="menu-pop overflow-hidden rounded-xl border border-border-subtle bg-surface-container-lowest p-1.5 shadow-popover">
+                <div class="themed-scrollbar max-h-72 space-y-1 overflow-y-auto overscroll-contain">
+                  <button
+                    v-for="relatedProject in relatedProjects"
+                    :key="relatedProject.id"
+                    type="button"
+                    role="menuitem"
+                    class="group flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left outline-none transition-colors hover:bg-surface-container-low focus-visible:bg-primary/10 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/40"
+                    :title="relatedProject.path"
+                    @click="handleRelatedProjectSelect(relatedProject.id)"
+                  >
+                    <span
+                      class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/10 text-primary transition-colors group-hover:border-primary/25 group-hover:bg-primary/15"
+                    >
+                      <Folder :size="15" aria-hidden="true" />
+                    </span>
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate text-sm font-semibold text-on-surface">{{ relatedProject.name }}</span>
+                      <span class="mt-0.5 block truncate font-mono text-[10px] leading-4 text-on-surface-variant">
+                        {{ relatedProject.path }}
+                      </span>
+                    </span>
+                    <ArrowUpRight
+                      :size="14"
+                      class="shrink-0 text-on-surface-variant opacity-0 transition-all group-hover:translate-x-0.5 group-hover:text-primary group-hover:opacity-100 group-focus-visible:opacity-100"
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          </Transition>
         </div>
       </div>
 
