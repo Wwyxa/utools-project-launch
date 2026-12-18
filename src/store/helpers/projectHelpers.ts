@@ -1,4 +1,5 @@
 import { normalizeProjectRelations } from "../../lib/projectRelations";
+import { normalizeProjectCustomIcon } from "../../lib/projectIcon";
 import type { ExternalApplication, Locale, Project, ProjectEnvironmentEntry, ProjectEnvironmentOverride, ProjectFormValue, ProjectIconKey, ProjectKind, ProjectScript, ProjectScriptFormValue, ProjectVisibility } from "../../types";
 import { PROJECT_TINY_CARD_BUTTON_COUNT_DEFAULT, PROJECT_TINY_CARD_BUTTON_COUNT_MAX, PROJECT_TINY_CARD_BUTTON_COUNT_MIN, ProjectStatus } from "../../types";
 import { normalizeAutomationTasks } from "./automationHelpers";
@@ -243,6 +244,7 @@ export function formFromProject(project: Project): ProjectFormValue {
     type: projectType,
     kind: projectKind,
     icon: project.icon || inferProjectIcon(projectKind, projectType, project.name),
+    customIcon: normalizeProjectCustomIcon(project.customIcon),
     cardStyle: project.cardStyle || "default",
     tinyCardButtonCount: normalizeTinyCardButtonCount(project.tinyCardButtonCount),
     quickLink: normalizeQuickLink(project.quickLink),
@@ -319,6 +321,7 @@ export function createBlankProjectForm(): ProjectFormValue {
     type: "Node.js",
     kind: "node",
     icon: "node",
+    customIcon: null,
     cardStyle: "default",
     tinyCardButtonCount: PROJECT_TINY_CARD_BUTTON_COUNT_DEFAULT,
     quickLink: "",
@@ -350,6 +353,7 @@ export function toPersistedProject(project: Project, sortOrder?: number): Projec
   const persistedStatus = project.pathExists === false ? ProjectStatus.WARNING : ProjectStatus.STOPPED;
   const persistedSortOrder =
     typeof sortOrder === "number" && Number.isFinite(sortOrder) ? sortOrder : resolveProjectSortOrder(project);
+  const customIcon = normalizeProjectCustomIcon(project.customIcon);
 
   return {
     id: project.id,
@@ -359,6 +363,7 @@ export function toPersistedProject(project: Project, sortOrder?: number): Projec
     type: projectType,
     kind: projectKind,
     icon: project.icon || inferProjectIcon(projectKind, projectType, project.name),
+    ...(customIcon ? { customIcon } : {}),
     cardStyle: project.cardStyle || "default",
     tinyCardButtonCount: normalizeTinyCardButtonCount(project.tinyCardButtonCount),
     quickLink: normalizeQuickLink(project.quickLink),
@@ -419,6 +424,7 @@ export function hydrateProject(project: Project): Project {
     kind: projectKind,
     visibility: normalizeProjectVisibility(project.visibility),
     icon: project.icon || inferProjectIcon(projectKind, projectType, project.name),
+    customIcon: normalizeProjectCustomIcon(project.customIcon) || undefined,
     cardStyle: project.cardStyle || "default",
     tinyCardButtonCount: normalizeTinyCardButtonCount(project.tinyCardButtonCount),
     status: normalizeProjectStatus(project.status),

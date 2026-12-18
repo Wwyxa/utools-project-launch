@@ -1,4 +1,4 @@
-import type { ProjectBridgeScriptCandidate, ProjectEnvironmentEntry, ProjectFormValue, ProjectScriptDiscoverySource, ProjectScriptFormValue } from "../../types";
+import type { ProjectBridgeScriptCandidate, ProjectEnvironmentEntry, ProjectFormValue, ProjectIconPickResult, ProjectScriptDiscoverySource, ProjectScriptFormValue } from "../../types";
 import type { AppStore } from "../appStoreShape";
 import { bridge } from "../helpers/bridge";
 import { createBlankProjectForm, createEnvId, formFromProject, inferProjectIcon, scriptDiscoveryKey } from "../helpers/projectHelpers";
@@ -58,6 +58,17 @@ export const projectFormActions = {
         ...this.projectFormDraft,
         ...patch,
       };
+    },
+
+    async pickProjectIcon(this: AppStore): Promise<ProjectIconPickResult> {
+      try {
+        return await bridge.pickProjectIcon();
+      } catch (error) {
+        return {
+          ok: false,
+          message: error instanceof Error ? error.message : "选择项目图标失败。",
+        };
+      }
     },
 
     async inspectCurrentProjectPath(this: AppStore) {

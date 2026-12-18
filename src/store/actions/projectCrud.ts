@@ -46,6 +46,7 @@ export const projectCrudActions = {
         type: payload.type,
         kind: payload.kind,
         icon: payload.icon,
+        customIcon: payload.customIcon,
         cardStyle: payload.cardStyle,
         tinyCardButtonCount: normalizeTinyCardButtonCount(payload.tinyCardButtonCount),
         quickLink: payload.quickLink.trim(),

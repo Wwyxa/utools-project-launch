@@ -73,6 +73,7 @@ import type {
   ProjectFileSearchResult,
   ProjectFileWriteResult,
   ProjectPathInspection,
+  ProjectIconPickResult,
   ProjectDetailsTabId,
   IconPackLoadResult,
   IconPackRemoveResult,
@@ -1225,6 +1226,9 @@ const fallbackBridge: ProjectBridge = {
   },
   async pickQuickLinkPath() {
     return { canceled: true, message: "浏览器预览无法打开系统路径选择器，请手动填写路径。" };
+  },
+  async pickProjectIcon(): Promise<ProjectIconPickResult> {
+    return { ok: false, canceled: true, message: "浏览器预览无法选择本地图片。" };
   },
   async pathExists(projectPath: string): Promise<boolean> {
     return Boolean(projectPath.trim());

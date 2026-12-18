@@ -13,11 +13,14 @@ import {
   GripVertical,
   CircleHelp,
   Network,
+  LoaderCircle,
 } from "lucide-vue-next";
 import { isSensitiveEnvironmentKey, useStore } from "../../store/useStore";
 import { useI18n } from "../../lib/i18n";
 import { cn } from "../../lib/utils";
 import { addAppEscapeRequestListener, type AppEscapeRequestEvent } from "../../lib/escape";
+import { topUiLayerKind } from "../../lib/uiLayers";
+import { normalizeProjectCustomIcon } from "../../lib/projectIcon";
 import type {
   ProjectBridgeScriptCandidate,
   ProjectIconKey,
@@ -39,6 +42,28 @@ const t = useI18n();
 
 const form = computed(() => store.projectFormDraft);
 const isPublicFormProject = computed(() => form.value.visibility !== "private");
+const customIcon = computed(() => normalizeProjectCustomIcon(form.value.customIcon));
+const projectIconPicking = ref(false);
+const projectIconMessage = ref("");
+let projectIconRequestId = 0;
+const pickCustomIcon = async () => {
+  if (projectIconPicking.value) return;
+  const requestId = ++projectIconRequestId;
+  projectIconPicking.value = true;
+  projectIconMessage.value = "";
+  try {
+    const result = await store.pickProjectIcon();
+    if (requestId !== projectIconRequestId || !store.projectFormOpen) return;
+    if (result.ok && result.dataUrl) store.updateProjectForm({ customIcon: result.dataUrl });
+    else if (!result.ok && !result.canceled) projectIconMessage.value = result.message || "选择项目图标失败。";
+  } finally {
+    if (requestId === projectIconRequestId) projectIconPicking.value = false;
+  }
+};
+const clearCustomIcon = () => {
+  store.updateProjectForm({ customIcon: null });
+  projectIconMessage.value = "";
+};
 const envScopeTouchedIds = ref(new Set<string>());
 
 const handleEnvKeyInput = (entryId: string, value: string) => {
@@ -223,6 +248,9 @@ watch(
   () => store.projectFormOpen,
   (open) => {
     if (!open) {
+      projectIconRequestId += 1;
+      projectIconPicking.value = false;
+      projectIconMessage.value = "";
       closeMenus();
       discoveryOpen.value = false;
       discoveryCandidates.value = [];
@@ -233,15 +261,26 @@ watch(
   },
 );
 
-// 分组下拉为 creatable 组合输入（保留手写面板），这里补齐与地基菜单一致的 Escape 语义。
+// 表单弹窗需要优先于详情页的 Escape 监听；内部浮层仍先自行关闭。
 const handleAppEscape = (event: AppEscapeRequestEvent) => {
-  if (!groupMenuOpen.value || event.detail.handled) return;
-  groupMenuOpen.value = false;
+  if (!store.projectFormOpen || event.detail.handled) return;
+  if (groupMenuOpen.value) {
+    groupMenuOpen.value = false;
+    event.detail.handle();
+    return;
+  }
+  if (discoveryOpen.value) {
+    discoveryOpen.value = false;
+    event.detail.handle();
+    return;
+  }
+  if (topUiLayerKind() === "floating") return;
   event.detail.handle();
+  store.closeProjectForm();
 };
 
 let stopAppEscapeListener = () => {};
-stopAppEscapeListener = addAppEscapeRequestListener(handleAppEscape);
+stopAppEscapeListener = addAppEscapeRequestListener(handleAppEscape, true);
 
 onUnmounted(() => {
   stopAppEscapeListener();
@@ -282,7 +321,7 @@ const updateIcon = (icon: (typeof projectIcons)[number]) => {
             ? "app.exe"
             : "";
 
-  store.updateProjectForm({ icon: icon.key, kind: icon.kind, type: icon.type });
+  store.updateProjectForm({ icon: icon.key, customIcon: null, kind: icon.kind, type: icon.type });
   if (form.value.scripts.length === 1 && !form.value.scripts[0].command.trim()) {
     store.updateScriptEntry(form.value.scripts[0].id, { command });
   }
@@ -397,7 +436,32 @@ const handleScriptDrop = (targetScriptId: string) => {
                 </button>
               </div>
               <div class="space-y-1.5 md:col-span-12">
-                <span class="text-xs font-bold uppercase text-on-surface-variant">{{ t.modal.icon }}</span>
+                <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+                  <span class="text-xs font-bold uppercase text-on-surface-variant">{{ t.modal.icon }}</span>
+                  <div class="flex flex-wrap items-center gap-2 md:justify-end">
+                    <img
+                      v-if="customIcon"
+                      :src="customIcon"
+                      alt=""
+                      class="h-8 w-8 shrink-0 rounded-md border border-border-subtle bg-surface-container-low object-contain p-0.5"
+                    />
+                    <button
+                      type="button"
+                      class="ui-btn ui-btn--ghost ui-btn--sm"
+                      :disabled="projectIconPicking"
+                      :aria-busy="projectIconPicking"
+                      @click="pickCustomIcon"
+                    >
+                      <LoaderCircle v-if="projectIconPicking" :size="14" class="animate-spin" />
+                      <FolderOpen v-else :size="14" />
+                      {{ projectIconPicking ? t.modal.pickingLocalIcon : customIcon ? t.modal.changeLocalIcon : t.modal.chooseLocalIcon }}
+                    </button>
+                    <button v-if="customIcon" type="button" class="ui-btn ui-btn--ghost ui-btn--sm" @click="clearCustomIcon">
+                      {{ t.common.clear }}
+                    </button>
+                  </div>
+                </div>
+                <p v-if="projectIconMessage" class="text-xs text-status-error" role="alert">{{ projectIconMessage }}</p>
                 <div
                   class="grid grid-cols-10 gap-1.5 rounded-lg border border-border-subtle bg-surface-container-low p-1.5"
                 >
@@ -411,7 +475,7 @@ const handleScriptDrop = (targetScriptId: string) => {
                     :class="
                       cn(
                         'flex h-8 min-w-0 items-center justify-center rounded-md transition-colors hover:bg-surface-container-high',
-                        form.icon === icon.key ? 'bg-surface ring-1 ring-primary/50' : 'opacity-75',
+                        form.icon === icon.key && !customIcon ? 'bg-surface ring-1 ring-primary/50' : 'opacity-75',
                       )
                     "
                   >

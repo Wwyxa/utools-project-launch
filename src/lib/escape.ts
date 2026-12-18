@@ -9,6 +9,8 @@ export interface AppEscapeRequestDetail {
 export type AppEscapeRequestEvent = CustomEvent<AppEscapeRequestDetail>;
 export type AppEscapeRequestHandler = (event: AppEscapeRequestEvent) => void;
 
+const priorityListeners = new Set<AppEscapeRequestHandler>();
+
 export const requestAppEscape = (originalEvent: KeyboardEvent) => {
   const detail: AppEscapeRequestDetail = {
     originalEvent,
@@ -22,12 +24,20 @@ export const requestAppEscape = (originalEvent: KeyboardEvent) => {
     cancelable: true,
     detail,
   });
-  window.dispatchEvent(event);
+  for (const handler of [...priorityListeners]) {
+    if (detail.handled) break;
+    handler(event);
+  }
+  if (!detail.handled && !event.defaultPrevented) window.dispatchEvent(event);
 
   return detail.handled || event.defaultPrevented;
 };
 
-export const addAppEscapeRequestListener = (handler: AppEscapeRequestHandler) => {
+export const addAppEscapeRequestListener = (handler: AppEscapeRequestHandler, priority = false) => {
+  if (priority) {
+    priorityListeners.add(handler);
+    return () => priorityListeners.delete(handler);
+  }
   const listener = (event: Event) => handler(event as AppEscapeRequestEvent);
   window.addEventListener(APP_ESCAPE_REQUEST_EVENT, listener);
   return () => window.removeEventListener(APP_ESCAPE_REQUEST_EVENT, listener);

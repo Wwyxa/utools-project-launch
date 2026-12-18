@@ -134,6 +134,17 @@ function normalizeProjectGroup(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function normalizeProjectCustomIcon(value) {
+  if (typeof value !== "string" || value.length > 512 * 1024) return null;
+  const match = /^data:image\/webp;base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match || match[1].length % 4 !== 0) return null;
+  const bytes = Buffer.from(match[1].slice(0, 16), "base64");
+  const valid = bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
+    bytes.subarray(8, 12).toString("ascii") === "WEBP";
+  return valid ? value : null;
+}
+
 function normalizeProjectRelations(value) {
   const relations = Array.isArray(value) ? value : [];
   const seenProjectIds = new Set();
@@ -181,6 +192,7 @@ function showInFileManager(targetPath) {
 
 function toStoredProject(project, index = 0) {
   const visibility = project.visibility === "private" ? "private" : "public";
+  const customIcon = normalizeProjectCustomIcon(project.customIcon);
   return {
     id: project.id,
     name: project.name,
@@ -189,6 +201,7 @@ function toStoredProject(project, index = 0) {
     type: project.type || "Custom",
     kind: project.kind || "custom",
     icon: project.icon || "custom",
+    ...(customIcon ? { customIcon } : {}),
     cardStyle: project.cardStyle || "default",
     tinyCardButtonCount: Number.isFinite(project.tinyCardButtonCount)
       ? Math.min(3, Math.max(0, Math.floor(project.tinyCardButtonCount)))

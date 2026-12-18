@@ -1,13 +1,18 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import type { ProjectIconKey } from "../../types";
+import { normalizeProjectCustomIcon } from "../../lib/projectIcon";
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     icon: ProjectIconKey;
+    customIcon?: string | null;
     size?: "sm" | "md";
   }>(),
   { size: "md" },
 );
+
+const customIcon = computed(() => normalizeProjectCustomIcon(props.customIcon));
 
 const sizeClass = {
   sm: "h-5 w-5",
@@ -19,7 +24,16 @@ const uid = `grad-${Math.random().toString(36).slice(2, 8)}`;
 </script>
 
 <template>
-  <svg v-if="icon === 'node'" viewBox="0 0 32 32" :class="sizeClass[size]" aria-hidden="true">
+  <img
+    v-if="customIcon"
+    :src="customIcon"
+    alt=""
+    :class="sizeClass[size]"
+    class="shrink-0 object-contain"
+    aria-hidden="true"
+    draggable="false"
+  />
+  <svg v-else-if="icon === 'node'" viewBox="0 0 32 32" :class="sizeClass[size]" aria-hidden="true">
     <defs>
       <linearGradient :id="`${uid}-node`" x1="16" y1="2.5" x2="16" y2="29.5" gradientUnits="userSpaceOnUse">
         <stop stop-color="#67b356" />

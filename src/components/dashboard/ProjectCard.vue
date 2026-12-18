@@ -723,7 +723,7 @@ const updateTinyToolbarAlignment = (event: Event) => {
           :title="projectStack.title"
           :aria-label="projectStack.title"
         >
-          <ProjectIcon :icon="projectStack.kind" size="sm" />
+          <ProjectIcon :icon="projectStack.kind" :custom-icon="project.customIcon" size="sm" />
         </span>
         <h3
           class="min-w-0 flex-1 truncate text-sm font-semibold text-on-surface group-hover:text-primary transition-colors"
@@ -914,7 +914,7 @@ const updateTinyToolbarAlignment = (event: Event) => {
               :title="projectStack.title"
               :aria-label="projectStack.title"
             >
-              <ProjectIcon :icon="projectStack.kind" size="sm" />
+              <ProjectIcon :icon="projectStack.kind" :custom-icon="project.customIcon" size="sm" />
             </span>
             <h3
               class="min-w-0 truncate text-sm font-semibold text-on-surface group-hover:text-primary transition-colors"

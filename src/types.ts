@@ -1416,6 +1416,13 @@ export interface ProjectRelation {
   bidirectional: boolean;
 }
 
+export interface ProjectIconPickResult {
+  ok: boolean;
+  canceled?: boolean;
+  dataUrl?: string;
+  message?: string;
+}
+
 export interface ProjectFormValue {
   id: string | null;
   name: string;
@@ -1424,6 +1431,7 @@ export interface ProjectFormValue {
   type: string;
   kind: ProjectKind;
   icon: ProjectIconKey;
+  customIcon?: string | null;
   cardStyle: ProjectCardStyle;
   tinyCardButtonCount: number;
   quickLink: string;
@@ -1444,6 +1452,7 @@ export interface Project {
   type: string;
   kind: ProjectKind;
   icon?: ProjectIconKey;
+  customIcon?: string | null;
   cardStyle?: ProjectCardStyle;
   tinyCardButtonCount?: number;
   quickLink?: string;
@@ -2078,6 +2087,7 @@ export interface ProjectBridge {
   ): Promise<ProjectScriptDiscoveryResult>;
   pickProjectPath(): Promise<{ canceled?: boolean; path?: string; message?: string }>;
   pickQuickLinkPath(): Promise<{ canceled?: boolean; path?: string; message?: string }>;
+  pickProjectIcon(): Promise<ProjectIconPickResult>;
   pathExists(projectPath: string): Promise<boolean>;
   readPackageScripts(
     projectPath: string,

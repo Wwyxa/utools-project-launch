@@ -27,6 +27,8 @@ export const removeUiLayer = (layer: UiLayer) => {
 
 export const isTopUiLayer = (layer: UiLayer) => layers[layers.length - 1] === layer;
 
+export const topUiLayerKind = (): UiLayer["kind"] | null => layers[layers.length - 1]?.kind || null;
+
 /** 最上层未处理的 modal 层（供焦点陷阱判断）。 */
 export const isTopModalLayer = (layer: UiLayer) => {
   for (let index = layers.length - 1; index >= 0; index -= 1) {

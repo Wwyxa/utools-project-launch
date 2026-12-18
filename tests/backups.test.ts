@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { loadPreload } from "../scripts/helpers/load-preload.mjs";
+import type { Project } from "../src/types";
 
 const temporaryDirectories: string[] = [];
 const documentPrefix = "utools-project-launch/backup/";
@@ -139,7 +140,12 @@ afterEach(() => {
 describe("project backups through the real preload", () => {
   it("round trips private projects, local overrides and settings across preload instances", async () => {
     const source = fixture();
-    await source.bridge.saveProjects([project("public"), project("private", "private")]);
+    const publicProject = {
+      ...project("public"),
+      icon: "vue",
+      customIcon: `data:image/webp;base64,${Buffer.from("RIFF\x00\x00\x00\x00WEBPtest").toString("base64")}`,
+    } as Project;
+    await source.bridge.saveProjects([publicProject, project("private", "private")]);
     source.bridge.saveProjectEnvironmentOverrides("public", {
       env: { TOKEN: "private-value" },
       localOnlyEnvKeys: ["TOKEN"],
@@ -159,6 +165,9 @@ describe("project backups through the real preload", () => {
     expect(readFileSync(join(avatarDirectory, "existing.json"), "utf8")).toBe("existing-avatar");
     expect(gunzipSync(readFileSync(result.recoveryPath)).toString("utf8")).toContain("project-launch-backup");
     expect((await target.bridge.loadProjects()).map((entry) => entry.path)).toEqual(["/work/public", "/work/private"]);
+    expect((await target.bridge.loadProjects()).find((entry) => entry.id === "public")?.customIcon).toBe(
+      publicProject.customIcon,
+    );
     expect(target.bridge.loadProjectEnvironmentOverrides("public").env.TOKEN).toBe("private-value");
     expect([...target.documents.keys()].some((id) => id.endsWith("/private"))).toBe(false);
     expect(readFileSync(join(target.directory, "local-state.v1.json"), "utf8")).not.toMatch(
