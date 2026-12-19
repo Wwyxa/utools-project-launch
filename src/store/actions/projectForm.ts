@@ -1,7 +1,8 @@
-import type { ProjectBridgeScriptCandidate, ProjectEnvironmentEntry, ProjectFormValue, ProjectIconPickResult, ProjectScriptDiscoverySource, ProjectScriptFormValue } from "../../types";
+import type { ProjectBridgeScriptCandidate, ProjectEnvironmentEntry, ProjectFormValue, ProjectIconDiscoveryResult, ProjectIconPickResult, ProjectScriptDiscoverySource, ProjectScriptFormValue } from "../../types";
 import type { AppStore } from "../appStoreShape";
 import { bridge } from "../helpers/bridge";
 import { createBlankProjectForm, createEnvId, formFromProject, inferProjectIcon, scriptDiscoveryKey } from "../helpers/projectHelpers";
+import { normalizeProjectIconDiscovery } from "../../lib/projectIcon";
 
 export const projectFormActions = {
     openCreateProjectForm(this: AppStore) {
@@ -67,6 +68,18 @@ export const projectFormActions = {
         return {
           ok: false,
           message: error instanceof Error ? error.message : "选择项目图标失败。",
+        };
+      }
+    },
+
+    async discoverProjectFormIcons(this: AppStore): Promise<ProjectIconDiscoveryResult> {
+      try {
+        return normalizeProjectIconDiscovery(await bridge.discoverProjectIcons(this.projectFormDraft.path.trim()));
+      } catch (error) {
+        return {
+          ok: false,
+          candidates: [],
+          message: error instanceof Error ? error.message : "扫描项目图标失败。",
         };
       }
     },

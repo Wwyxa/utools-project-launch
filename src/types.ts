@@ -1423,6 +1423,37 @@ export interface ProjectIconPickResult {
   message?: string;
 }
 
+/** Where a discovered project icon comes from, i.e. the project type it belongs to. */
+export type ProjectIconSource =
+  | "utools"
+  | "electron"
+  | "tauri"
+  | "android"
+  | "ios"
+  | "harmony"
+  | "flutter"
+  | "vscode"
+  | "extension"
+  | "web"
+  | "godot"
+  | "named";
+
+export interface ProjectIconCandidate {
+  /** Path relative to the project root, with forward slashes. */
+  relativePath: string;
+  source: ProjectIconSource;
+  /** Dimensions of the source image, when its header could be read. */
+  width?: number;
+  height?: number;
+  dataUrl: string;
+}
+
+export interface ProjectIconDiscoveryResult {
+  ok: boolean;
+  candidates: ProjectIconCandidate[];
+  message?: string;
+}
+
 export interface ProjectFormValue {
   id: string | null;
   name: string;
@@ -2088,6 +2119,7 @@ export interface ProjectBridge {
   pickProjectPath(): Promise<{ canceled?: boolean; path?: string; message?: string }>;
   pickQuickLinkPath(): Promise<{ canceled?: boolean; path?: string; message?: string }>;
   pickProjectIcon(): Promise<ProjectIconPickResult>;
+  discoverProjectIcons(projectPath: string): Promise<ProjectIconDiscoveryResult>;
   pathExists(projectPath: string): Promise<boolean>;
   readPackageScripts(
     projectPath: string,

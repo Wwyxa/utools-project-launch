@@ -59,6 +59,7 @@ import type {
   ProjectFileSearchResult,
   ProjectFileWriteResult,
   ProjectFormValue,
+  ProjectIconDiscoveryResult,
   ProjectIconPickResult,
   ProjectGitActionResult,
   ProjectGitActivityChangesOptions,
@@ -393,6 +394,7 @@ export interface AppActions {
   closeProjectForm(): void;
   updateProjectForm(patch: Partial<ProjectFormValue>): void;
   pickProjectIcon(): Promise<ProjectIconPickResult>;
+  discoverProjectFormIcons(): Promise<ProjectIconDiscoveryResult>;
   inspectCurrentProjectPath(): Promise<void>;
   discoverProjectFormScripts(sources: ProjectScriptDiscoverySource[]): Promise<ProjectBridgeScriptCandidate[]>;
   importProjectFormScripts(candidates: ProjectBridgeScriptCandidate[]): number;

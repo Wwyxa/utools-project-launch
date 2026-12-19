@@ -136,7 +136,7 @@ const {
   stopMigrationService,
 } = require("./migration.js");
 const { openExternalApplication, openTerminal } = require("./platform.js");
-const { pickProjectIcon } = require("./project-icons.js");
+const { discoverProjectIcons, pickProjectIcon } = require("./project-icons.js");
 const {
   readAiPreferences,
   readEnvironmentPreferences,
@@ -268,6 +268,7 @@ window.projectBridge = {
   pickProjectPath,
   pickQuickLinkPath,
   pickProjectIcon,
+  discoverProjectIcons,
   pathExists,
   loadTerminalPreferences: readTerminalPreferences,
   saveTerminalPreferences: saveTerminalPreferences,

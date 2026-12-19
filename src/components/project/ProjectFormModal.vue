@@ -14,6 +14,8 @@ import {
   CircleHelp,
   Network,
   LoaderCircle,
+  ImageIcon,
+  RefreshCw,
 } from "lucide-vue-next";
 import { isSensitiveEnvironmentKey, useStore } from "../../store/useStore";
 import { useI18n } from "../../lib/i18n";
@@ -21,8 +23,10 @@ import { cn } from "../../lib/utils";
 import { addAppEscapeRequestListener, type AppEscapeRequestEvent } from "../../lib/escape";
 import { topUiLayerKind } from "../../lib/uiLayers";
 import { normalizeProjectCustomIcon } from "../../lib/projectIcon";
+import { waitForVisualFeedback } from "../../lib/visualFeedback";
 import type {
   ProjectBridgeScriptCandidate,
+  ProjectIconCandidate,
   ProjectIconKey,
   ProjectKind,
   Project,
@@ -64,6 +68,66 @@ const clearCustomIcon = () => {
   store.updateProjectForm({ customIcon: null });
   projectIconMessage.value = "";
 };
+const projectIconPickerOpen = ref(false);
+const projectIconCandidates = ref<ProjectIconCandidate[]>([]);
+const projectIconScanning = ref(false);
+// Scan results belong to the path they were scanned against.
+const projectIconScannedPath = ref("");
+let projectIconScanId = 0;
+const resetProjectIconCandidates = () => {
+  projectIconScanId += 1;
+  projectIconScanning.value = false;
+  projectIconScannedPath.value = "";
+  projectIconCandidates.value = [];
+  projectIconPickerOpen.value = false;
+};
+const scanProjectIcons = async () => {
+  const projectPath = form.value.path.trim();
+  if (!projectPath || projectIconScanning.value) return;
+  const scanId = ++projectIconScanId;
+  projectIconScanning.value = true;
+  projectIconMessage.value = "";
+  // Scanning the directory is synchronous host work; let the scanning state paint first.
+  await waitForVisualFeedback();
+  if (scanId !== projectIconScanId || !store.projectFormOpen) return;
+  try {
+    const result = await store.discoverProjectFormIcons();
+    if (scanId !== projectIconScanId || !store.projectFormOpen) return;
+    projectIconCandidates.value = result.candidates;
+    if (result.ok) projectIconScannedPath.value = projectPath;
+    else projectIconMessage.value = result.message || "";
+  } finally {
+    if (scanId === projectIconScanId) projectIconScanning.value = false;
+  }
+};
+const toggleProjectIconPicker = () => {
+  if (projectIconPickerOpen.value) {
+    projectIconPickerOpen.value = false;
+    return;
+  }
+  projectIconPickerOpen.value = true;
+  if (projectIconScannedPath.value !== form.value.path.trim()) void scanProjectIcons();
+};
+const applyProjectIcon = (candidate: ProjectIconCandidate) => {
+  store.updateProjectForm({ customIcon: candidate.dataUrl });
+  projectIconMessage.value = "";
+};
+const projectIconFileName = (candidate: ProjectIconCandidate) =>
+  candidate.relativePath.split("/").pop() || candidate.relativePath;
+const projectIconTitle = (candidate: ProjectIconCandidate) =>
+  [
+    candidate.relativePath,
+    t.value.modal.projectIconSourceNames[candidate.source],
+    candidate.width && candidate.height ? `${candidate.width}×${candidate.height}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+// Shown only when no scan is running: a missing path, or a completed scan without results.
+const projectIconEmptyMessage = computed(() => {
+  if (!form.value.path.trim()) return t.value.modal.projectIconsNeedPath;
+  return projectIconScannedPath.value === form.value.path.trim() ? t.value.modal.noProjectIcons : "";
+});
+watch(() => form.value.path, resetProjectIconCandidates);
 const envScopeTouchedIds = ref(new Set<string>());
 
 const handleEnvKeyInput = (entryId: string, value: string) => {
@@ -251,6 +315,7 @@ watch(
       projectIconRequestId += 1;
       projectIconPicking.value = false;
       projectIconMessage.value = "";
+      resetProjectIconCandidates();
       closeMenus();
       discoveryOpen.value = false;
       discoveryCandidates.value = [];
@@ -271,6 +336,11 @@ const handleAppEscape = (event: AppEscapeRequestEvent) => {
   }
   if (discoveryOpen.value) {
     discoveryOpen.value = false;
+    event.detail.handle();
+    return;
+  }
+  if (projectIconPickerOpen.value) {
+    projectIconPickerOpen.value = false;
     event.detail.handle();
     return;
   }
@@ -437,31 +507,121 @@ const handleScriptDrop = (targetScriptId: string) => {
               </div>
               <div class="space-y-1.5 md:col-span-12">
                 <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-                  <span class="text-xs font-bold uppercase text-on-surface-variant">{{ t.modal.icon }}</span>
-                  <div class="flex flex-wrap items-center gap-2 md:justify-end">
-                    <img
+                  <!-- 与其他分区标题栏一致：左侧是标题和当前状态，右侧是固定的操作按钮。 -->
+                  <span class="flex min-w-0 flex-wrap items-center gap-2">
+                    <span class="text-xs font-bold uppercase text-on-surface-variant">{{ t.modal.icon }}</span>
+                    <span
                       v-if="customIcon"
-                      :src="customIcon"
-                      alt=""
-                      class="h-8 w-8 shrink-0 rounded-md border border-border-subtle bg-surface-container-low object-contain p-0.5"
-                    />
+                      class="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface-container-low py-0.5 pl-1 pr-0.5 text-xs text-on-surface"
+                    >
+                      <img :src="customIcon" alt="" class="h-6 w-6 shrink-0 object-contain" draggable="false" />
+                      <span>{{ t.modal.customIconBadge }}</span>
+                      <button
+                        type="button"
+                        class="shrink-0 rounded-sm p-0.5 text-on-surface-variant hover:bg-status-error/10 hover:text-status-error"
+                        :title="t.modal.removeCustomIcon"
+                        :aria-label="t.modal.removeCustomIcon"
+                        @click="clearCustomIcon"
+                      >
+                        <X :size="12" />
+                      </button>
+                    </span>
+                  </span>
+                  <div class="flex flex-wrap items-center gap-2 md:justify-end">
                     <button
                       type="button"
-                      class="ui-btn ui-btn--ghost ui-btn--sm"
+                      :class="
+                        cn(
+                          'ui-btn ui-btn--sm shrink-0',
+                          projectIconPickerOpen ? 'ui-btn--secondary' : 'ui-btn--primary-ghost',
+                        )
+                      "
+                      :aria-expanded="projectIconPickerOpen"
+                      aria-controls="project-icon-picker"
+                      :disabled="projectIconPicking"
+                      @click="toggleProjectIconPicker"
+                    >
+                      <ImageIcon :size="14" />
+                      {{ t.modal.discoverProjectIcons }}
+                    </button>
+                    <button
+                      type="button"
+                      class="ui-btn ui-btn--primary-ghost ui-btn--sm shrink-0"
                       :disabled="projectIconPicking"
                       :aria-busy="projectIconPicking"
                       @click="pickCustomIcon"
                     >
                       <LoaderCircle v-if="projectIconPicking" :size="14" class="animate-spin" />
                       <FolderOpen v-else :size="14" />
-                      {{ projectIconPicking ? t.modal.pickingLocalIcon : customIcon ? t.modal.changeLocalIcon : t.modal.chooseLocalIcon }}
-                    </button>
-                    <button v-if="customIcon" type="button" class="ui-btn ui-btn--ghost ui-btn--sm" @click="clearCustomIcon">
-                      {{ t.common.clear }}
+                      {{ projectIconPicking ? t.modal.pickingLocalIcon : t.modal.chooseLocalIcon }}
                     </button>
                   </div>
                 </div>
                 <p v-if="projectIconMessage" class="text-xs text-status-error" role="alert">{{ projectIconMessage }}</p>
+                <div
+                  v-if="projectIconPickerOpen"
+                  id="project-icon-picker"
+                  class="space-y-2 rounded-lg border border-border-subtle bg-surface-container-low p-3"
+                >
+                  <div class="flex items-center justify-between gap-3">
+                    <p class="flex items-center gap-2 text-xs font-semibold text-on-surface">
+                      <LoaderCircle v-if="projectIconScanning" :size="14" class="animate-spin" />
+                      {{
+                        projectIconScanning ? t.modal.scanningProjectIcons : t.modal.projectIcons
+                      }}
+                    </p>
+                    <button
+                      type="button"
+                      class="ui-btn ui-btn--ghost ui-btn--sm shrink-0"
+                      :disabled="projectIconScanning || !form.path.trim()"
+                      @click="scanProjectIcons"
+                    >
+                      <RefreshCw :size="13" />
+                      {{ t.modal.rescanProjectIcons }}
+                    </button>
+                  </div>
+                  <p
+                    v-if="!projectIconScanning && projectIconCandidates.length === 0"
+                    class="text-xs text-on-surface-variant"
+                  >
+                    {{ projectIconEmptyMessage }}
+                  </p>
+                  <template v-else-if="projectIconCandidates.length > 0">
+                    <div class="grid grid-cols-5 gap-2 sm:grid-cols-8 md:grid-cols-10">
+                      <button
+                        v-for="candidate in projectIconCandidates"
+                        :key="candidate.relativePath"
+                        type="button"
+                        :title="projectIconTitle(candidate)"
+                        :aria-label="projectIconTitle(candidate)"
+                        :aria-pressed="customIcon === candidate.dataUrl"
+                        :class="
+                          cn(
+                            'flex min-w-0 flex-col items-center gap-1 rounded-md border px-1 py-1.5 transition-colors',
+                            customIcon === candidate.dataUrl
+                              ? 'border-primary bg-primary/10'
+                              : 'border-transparent hover:border-border-subtle hover:bg-surface-container-high',
+                          )
+                        "
+                        @click="applyProjectIcon(candidate)"
+                      >
+                        <img
+                          :src="candidate.dataUrl"
+                          alt=""
+                          class="h-10 w-10 object-contain"
+                          draggable="false"
+                        />
+                        <span class="w-full truncate text-center font-mono text-[10px] text-on-surface">{{
+                          projectIconFileName(candidate)
+                        }}</span>
+                        <span class="w-full truncate text-center text-[10px] text-on-surface-variant">{{
+                          t.modal.projectIconSourceNames[candidate.source]
+                        }}</span>
+                      </button>
+                    </div>
+                    <p class="text-xs text-on-surface-variant">{{ t.modal.projectIconsHint }}</p>
+                  </template>
+                </div>
                 <div
                   class="grid grid-cols-10 gap-1.5 rounded-lg border border-border-subtle bg-surface-container-low p-1.5"
                 >
