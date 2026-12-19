@@ -19,7 +19,8 @@ type LoadedGithubAuth = {
 };
 
 type ExecCallback = (error: Error | null, stdout: string) => void;
-const loadGithubAuth = (initial?: Preference) => {
+type LoadOptions = { platform?: 'win32' | 'darwin' | 'linux'; shellEnvironment?: Record<string, string> };
+const loadGithubAuth = (initial?: Preference, { platform = 'win32', shellEnvironment }: LoadOptions = {}) => {
   let current = initial;
   let finishCommand: ExecCallback = () => { throw new Error('gh was never started'); };
   const execFile = vi.fn((_file: string, _args: string[], _options: object, callback: ExecCallback) => {
@@ -33,6 +34,7 @@ const loadGithubAuth = (initial?: Preference) => {
     GH_CONFIG_DIR: 'fixture-gh-directory',
   };
   const readEnvironment = vi.fn(() => env);
+  const resolveGitExecutionEnvironment = vi.fn(() => shellEnvironment ?? env);
   const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => userResponse());
   const save = vi.fn((_section: string, value: Preference, normalize: (value: Preference) => Preference) => {
     current = normalize(value);
@@ -42,7 +44,7 @@ const loadGithubAuth = (initial?: Preference) => {
   const context = createContext({
     module,
     require(name: string) {
-      if (name === './foundation.js') return { execFile };
+      if (name === './foundation.js') return { execFile, resolveGitExecutionEnvironment };
       if (name === './local-state.js') {
         return {
           readLocalStatePreference: (_section: string, normalize: (value: Preference) => Preference, defaults: () => Preference) =>
@@ -52,7 +54,7 @@ const loadGithubAuth = (initial?: Preference) => {
       }
       throw new Error(`Unexpected require: ${name}`);
     },
-    process: { get env() { return readEnvironment(); } },
+    process: { platform, get env() { return readEnvironment(); } },
     fetch: fetchMock,
     URL,
     AbortController,
@@ -64,6 +66,7 @@ const loadGithubAuth = (initial?: Preference) => {
     auth: module.exports as LoadedGithubAuth,
     execFile,
     readEnvironment,
+    resolveGitExecutionEnvironment,
     fetchMock,
     save,
     finishGh: (token = cliToken, error: Error | null = null) => finishCommand(error, `${token}\n`),
@@ -97,7 +100,7 @@ describe('plugin-scoped GitHub credentials', () => {
   });
 
   it('imports once with a github.com-only command, strips token env vars and saves only after verification', async () => {
-    const { auth, execFile, finishGh, fetchMock, save } = loadGithubAuth(legacyPreference);
+    const { auth, execFile, finishGh, fetchMock, save, resolveGitExecutionEnvironment } = loadGithubAuth(legacyPreference);
     const finish = pendingVerification(fetchMock);
     const importing = auth.importGithubCliCredential();
     expect(execFile).toHaveBeenCalledExactlyOnceWith(
@@ -105,6 +108,7 @@ describe('plugin-scoped GitHub credentials', () => {
       expect.objectContaining({ env: { PATH: 'fixture-path', GH_CONFIG_DIR: 'fixture-gh-directory' } }),
       expect.any(Function),
     );
+    expect(resolveGitExecutionEnvironment).not.toHaveBeenCalled();
     finishGh();
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledExactlyOnceWith(userUrl, expect.objectContaining({
       redirect: 'error', headers: expect.objectContaining({ Authorization: `Bearer ${cliToken}` }),
@@ -119,6 +123,33 @@ describe('plugin-scoped GitHub credentials', () => {
     expect(auth.resolveGithubToken()).toMatchObject({ source: 'gh', token: cliToken });
     await expect(auth.readGithubAuthStatus()).resolves.toMatchObject({ source: 'gh', verified: true });
     expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves gh through the login shell environment on macOS/Linux and still strips token variables', async () => {
+    const { auth, execFile, finishGh, fetchMock, resolveGitExecutionEnvironment } = loadGithubAuth(undefined, {
+      platform: 'darwin',
+      shellEnvironment: {
+        PATH: '/opt/homebrew/bin:/usr/bin:/bin',
+        HOME: '/Users/fixture',
+        GH_TOKEN: 'shell-fixture',
+        GITHUB_TOKEN: 'shell-fixture',
+        GH_CONFIG_DIR: '/Users/fixture/.config/gh',
+      },
+    });
+    const finish = pendingVerification(fetchMock);
+    const importing = auth.importGithubCliCredential();
+    expect(resolveGitExecutionEnvironment).toHaveBeenCalledTimes(1);
+    expect(execFile).toHaveBeenCalledExactlyOnceWith(
+      'gh', ['auth', 'token', '--hostname', 'github.com'],
+      expect.objectContaining({
+        env: { PATH: '/opt/homebrew/bin:/usr/bin:/bin', HOME: '/Users/fixture', GH_CONFIG_DIR: '/Users/fixture/.config/gh' },
+      }),
+      expect.any(Function),
+    );
+    finishGh();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    finish(userResponse());
+    await expect(importing).resolves.toMatchObject({ ok: true, status: { source: 'gh', verified: true } });
   });
 
   it('clears either credential source and discards older verification results', async () => {

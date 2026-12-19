@@ -16,6 +16,14 @@ successful empty values or throw raw process errors into templates.
   paths and selected launchers before spawning; a failed selection does not
   silently try another application.
 - Environment detection stores one complete command (executable plus arguments). Normalize legacy `command` + `versionArgs` records on read; tokenize quotes/escapes and execute argv directly, preserving empty arguments and never evaluating paths as shell code.
+- uTools does not inherit the login shell's `PATH` on macOS/Linux. Environment
+  detection and the `gh auth token` import spawn argv with the environment from
+  `resolveGitExecutionEnvironment()`, which resolves the login shell environment
+  once and falls back to `process.env`. A direct spawn on the inherited
+  environment misses nvm, pyenv and Homebrew tools: that was the bug fixed in
+  June 2026 and reintroduced by `f98fbb5` after this rule was dropped from the
+  spec. Keep the POSIX cases in `tests/environmentTools.test.ts` and
+  `tests/githubAuth.test.ts` green, and smoke test macOS with nvm before a release.
 - Custom launchers preserve quoted/empty arguments and substitute path placeholders
   after tokenization. Windows resolves bare commands with `where.exe`, skipping
   extensionless shims; batch launchers use literal argument transport. macOS

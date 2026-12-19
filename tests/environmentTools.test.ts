@@ -12,6 +12,53 @@ import {
   validateCustomEnvironmentToolInput,
 } from "../src/lib/environmentTools";
 
+type ToolSandbox = {
+  platform: string;
+  env: Record<string, string>;
+  execFileSync?: ReturnType<typeof vi.fn>;
+  output?: (executable: string) => string;
+};
+
+// Loads the preload detection bridge with child_process mocked, so each test can
+// choose the host platform, the inherited environment and the login shell behaviour.
+const loadEnvironmentDetection = ({ platform, env, execFileSync = vi.fn(), output = () => "" }: ToolSandbox) => {
+  const nodeRequire = createRequire(import.meta.url);
+  const spawn = vi.fn((_executable: string, _args: string[], _options?: unknown) => {
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: EventEmitter;
+      stderr: EventEmitter;
+      kill: ReturnType<typeof vi.fn>;
+    };
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = vi.fn();
+    queueMicrotask(() => {
+      child.stdout.emit("data", Buffer.from(output(String(_executable))));
+      child.emit("close", 0);
+    });
+    return child;
+  });
+  const execFile = vi.fn(
+    (_command: string, _args: string[], _options: unknown, callback: (error: Error | null) => void) => {
+      callback(new Error("not found"));
+    },
+  );
+  const sandbox = {
+    require: (id: string) => (id === "child_process" ? { spawn, execFile, execFileSync } : nodeRequire(id)),
+    process: { platform, env },
+    Buffer,
+    console,
+    URL,
+    setTimeout,
+    clearTimeout,
+    window: {},
+  };
+  const load = createPreloadLoader(sandbox, sandbox.require);
+  const foundation = load("preload/foundation.js");
+  const { detectEnvironmentTool } = load("preload/environment-tools.js");
+  return { spawn, execFile, execFileSync, foundation, detectEnvironmentTool };
+};
+
 describe("environment tools", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -136,5 +183,74 @@ Installed : 0.2.145
       expect.objectContaining({ windowsHide: true }),
     );
     expect(result).toMatchObject({ status: "available", version: "java version 17.0.1" });
+  });
+
+  it("spawns tools with the login shell environment on macOS/Linux", async () => {
+    const shellPath = "/Users/dev/.nvm/versions/node/v22.14.0/bin:/opt/homebrew/bin:/usr/bin:/bin";
+    let marker = "";
+    const execFileSync = vi.fn(
+      () => Buffer.from(`login banner\0${marker}\0PATH=${shellPath}\0NVM_BIN=/Users/dev/.nvm/versions/node/v22.14.0/bin\0`),
+    );
+    const { spawn, foundation, detectEnvironmentTool } = loadEnvironmentDetection({
+      platform: "darwin",
+      env: { SHELL: "/bin/zsh", HOME: "/Users/dev", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+      execFileSync,
+      output: (executable) => (executable === "which" ? "/opt/homebrew/bin/node\n" : "v22.14.0\n"),
+    });
+    marker = foundation.gitEnvironmentMarker;
+    const result = await detectEnvironmentTool({ kind: "builtin", key: "node" });
+    // One login shell startup feeds both the version check and the path lookup.
+    expect(execFileSync).toHaveBeenCalledExactlyOnceWith(
+      "/bin/zsh",
+      ["-ilc", expect.stringContaining("env -0")],
+      expect.objectContaining({ timeout: foundation.gitEnvironmentBootstrapTimeoutMs }),
+    );
+    const environment = {
+      SHELL: "/bin/zsh",
+      HOME: "/Users/dev",
+      NVM_BIN: "/Users/dev/.nvm/versions/node/v22.14.0/bin",
+      PATH: `${shellPath}:/usr/sbin:/sbin`,
+    };
+    expect(spawn).toHaveBeenNthCalledWith(1, "node", ["--version"], expect.objectContaining({ env: environment }));
+    expect(spawn).toHaveBeenNthCalledWith(2, "which", ["node"], expect.objectContaining({ env: environment }));
+    expect(result).toMatchObject({ status: "available", version: "v22.14.0", executablePath: "/opt/homebrew/bin/node" });
+  });
+
+  it("keeps the inherited environment when the login shell cannot start", async () => {
+    const env = { SHELL: "/usr/bin/fish", HOME: "/home/dev", PATH: "/usr/bin:/bin" };
+    const execFileSync = vi.fn(() => {
+      throw new Error("spawn /usr/bin/fish ENOENT");
+    });
+    const { spawn, detectEnvironmentTool } = loadEnvironmentDetection({
+      platform: "linux",
+      env,
+      execFileSync,
+      output: () => "Python 3.12.1\n",
+    });
+    const result = await detectEnvironmentTool({
+      kind: "custom",
+      id: "uv",
+      name: "Python (uv)",
+      command: "uv run python --version",
+    });
+    expect(execFileSync).toHaveBeenCalledExactlyOnceWith("/usr/bin/fish", ["-ilc", expect.any(String)], expect.any(Object));
+    expect(spawn).toHaveBeenNthCalledWith(1, "uv", ["run", "python", "--version"], expect.objectContaining({ env }));
+    expect(result).toMatchObject({ status: "available", version: "Python 3.12.1" });
+  });
+
+  it("keeps the inherited environment on Windows", async () => {
+    const { spawn, execFileSync, detectEnvironmentTool } = loadEnvironmentDetection({
+      platform: "win32",
+      env: { PATH: "C:\\Program Files\\nodejs" },
+      output: () => "v22.14.0\n",
+    });
+    await detectEnvironmentTool({ kind: "builtin", key: "node" });
+    expect(execFileSync).not.toHaveBeenCalled();
+    expect(spawn).toHaveBeenNthCalledWith(
+      1,
+      "node",
+      ["--version"],
+      { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+    );
   });
 });

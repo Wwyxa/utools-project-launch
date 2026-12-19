@@ -6,6 +6,7 @@ const {
   normalizeCustomEnvironmentTool,
   parseEnvironmentArguments,
   path,
+  resolveGitExecutionEnvironment,
   spawn,
 } = require("./foundation.js");
 
@@ -97,6 +98,10 @@ function runToolCommand(command, args, direct = false) {
       try {
         const resolvedCommand = direct ? await resolveWindowsDirectCommand(command) : command;
         const spawnOptions = { stdio: ["ignore", "pipe", "pipe"], windowsHide: true };
+        // GUI hosts do not inherit the login shell's PATH on macOS/Linux, so a direct
+        // spawn would miss nvm, pyenv and Homebrew tools. Pass the environment resolved
+        // for Git; the command itself still runs as argv and never through a shell.
+        if (process.platform !== "win32") spawnOptions.env = resolveGitExecutionEnvironment();
         const usesWindowsShim =
           direct && process.platform === "win32" && windowsCommandShimPattern.test(resolvedCommand);
         if (

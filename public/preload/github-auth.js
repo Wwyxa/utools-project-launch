@@ -1,4 +1,4 @@
-const { execFile } = require("./foundation.js");
+const { execFile, resolveGitExecutionEnvironment } = require("./foundation.js");
 const localStateModule = require("./local-state.js");
 
 // GitHub credentials stay in the preload and the device-local state file.
@@ -133,7 +133,9 @@ async function readGithubAuthStatus() {
 
 function readGithubCliImportToken() {
   return new Promise((resolve) => {
-    const parentEnv = process.env;
+    // gh usually lives on the login shell's PATH (Homebrew, ~/.local/bin), which
+    // uTools does not inherit on macOS/Linux.
+    const parentEnv = process.platform === "win32" ? process.env : resolveGitExecutionEnvironment();
     const env = Object.fromEntries(Object.keys(parentEnv)
       .filter((key) => !["GH_TOKEN", "GITHUB_TOKEN"].includes(key.toUpperCase()))
       .map((key) => [key, parentEnv[key]]));
